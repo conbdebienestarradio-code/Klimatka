@@ -464,18 +464,10 @@ function useEnvironmentalData(
 }
 
 export default function Index({ identity, onManageCompanies, onIdentityChange, demoMode = false }: { identity: AuthIdentity & { company: NonNullable<AuthIdentity["company"]> }; onManageCompanies: () => void; onIdentityChange: (identity: AuthIdentity) => void; demoMode?: boolean }) {
-  const [introComplete, setIntroComplete] = useState(demoMode);
-
-  useEffect(() => {
-    if (demoMode) return;
-    const timeout = window.setTimeout(() => setIntroComplete(true), 5_000);
-    return () => window.clearTimeout(timeout);
-  }, [demoMode]);
-
-  return introComplete ? <EnvironmentalWorkspace key={identity.company.id} identity={identity} onManageCompanies={onManageCompanies} onIdentityChange={onIdentityChange} demoMode={demoMode} /> : <LaunchScreen />;
+  return <EnvironmentalWorkspace key={identity.company.id} identity={identity} onManageCompanies={onManageCompanies} onIdentityChange={onIdentityChange} demoMode={demoMode} />;
 }
 
-function LaunchScreen() {
+export function LaunchScreen() {
   return (
     <main className="launch-screen" aria-busy="true">
       <div className="launch-card">
