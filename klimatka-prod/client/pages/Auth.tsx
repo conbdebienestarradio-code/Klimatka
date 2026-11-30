@@ -1,4 +1,4 @@
-import { Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { BarChart3, Eye, EyeOff, FileText, Leaf, LoaderCircle } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CompanyInvitation } from "@shared/auth";
@@ -184,7 +184,20 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
   }
 
   return (
-    <main className="auth-page">
+    <main className={`auth-page${mode === "login" ? " auth-page-login" : ""}`}>
+      {mode === "login" && (
+        <section className="auth-login-info" aria-labelledby="auth-info-title">
+          <p className="auth-login-eyebrow">Klimatika · Inteligencia ambiental</p>
+          <h2 id="auth-info-title">Comprende tu impacto. Impulsa el cambio.</h2>
+          <p className="auth-login-description">Una herramienta para organizar la gestión ambiental de tu empresa y convertir sus datos en información clara para tomar decisiones.</p>
+          <ul className="auth-login-features">
+            <li><span><Leaf size={17} /></span><div><b>Registra información ambiental</b><small>Centraliza actividades, consumos e indicadores de tu empresa.</small></div></li>
+            <li><span><BarChart3 size={17} /></span><div><b>Da seguimiento a tus emisiones</b><small>Consulta cálculos de GEI y su evolución por período.</small></div></li>
+            <li><span><FileText size={17} /></span><div><b>Consulta reportes ambientales</b><small>Revisa resultados y calidad de los datos en un mismo espacio.</small></div></li>
+          </ul>
+          <p className="auth-login-footnote">Tu información ambiental, organizada para avanzar con claridad.</p>
+        </section>
+      )}
       <section className="auth-card" aria-labelledby="auth-title">
         <div className="auth-brand auth-brand-stacked"><img src={klimatkaLogoWordmark} alt="Klimatka" /><svg className="auth-brand-caption" viewBox="0 0 330 18" role="img" aria-label="Plataforma de inteligencia ambiental"><text x="0" y="13" textLength="330" lengthAdjust="spacing">PLATAFORMA DE INTELIGENCIA AMBIENTAL</text></svg></div>
         <h1 id="auth-title">{title}</h1>
