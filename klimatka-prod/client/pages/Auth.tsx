@@ -80,7 +80,7 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
         } else {
           setInvitationError(result.message ?? "No se pudo aceptar la invitación.");
         }
-      } else if (identity && mode !== "invitation") navigate("/", { replace: true });
+      } else if (identity && mode !== "invitation" && mode !== "login") navigate("/", { replace: true });
     }).finally(() => {
       if (active) setCheckingSession(false);
     });

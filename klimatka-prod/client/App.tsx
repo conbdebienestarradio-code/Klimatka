@@ -54,7 +54,7 @@ const queryClient = new QueryClient();
 
 const App = () => {
   const [introComplete, setIntroComplete] = useState(() =>
-    !["/", "/login"].includes(window.location.pathname) || window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    window.location.pathname !== "/" || window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
 
   useEffect(() => {
