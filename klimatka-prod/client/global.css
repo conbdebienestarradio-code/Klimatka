@@ -638,7 +638,7 @@
   .roadmap-card { min-height: 130px; }
 }
 .auth-page { min-height: 100vh; display: grid; place-items: center; padding: 34px 16px; background: radial-gradient(circle at 50% 0%, #e6f0e6 0, #f2f6f2 44%, #edf2ef 100%); }
-.auth-page-login { grid-template-columns: minmax(0, 470px) minmax(0, 500px); align-content: center; align-items: stretch; justify-content: center; gap: clamp(24px, 4vw, 64px); padding: 36px clamp(20px, 5vw, 72px); }
+.auth-page-login { grid-template-columns: minmax(0, 470px) minmax(0, 500px); align-content: center; align-items: stretch; justify-content: center; gap: clamp(24px, 4vw, 64px); padding: 36px clamp(20px, 5vw, 72px); background: linear-gradient(135deg, #163d32, #246247 54%, #183f34); }
 .auth-login-info { position: relative; display: flex; flex-direction: column; justify-content: center; overflow: hidden; min-height: 530px; padding: clamp(30px, 4vw, 54px); border: 1px solid rgba(255,255,255,.11); border-radius: 20px; background: radial-gradient(circle at 95% 5%, rgba(205,229,152,.14), transparent 34%), linear-gradient(145deg, #205240, #12382e 72%, #102e27); color: #fff; box-shadow: 0 20px 55px rgba(23,65,48,.16); }
 .auth-login-eyebrow { margin: 0 0 18px; color: #d3e79e; font-size: 10px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; }
 .auth-login-info h2 { max-width: 430px; margin: 0; color: #f7faf5; font-family: "DM Serif Display", Georgia, serif; font-size: clamp(32px, 3.3vw, 43px); font-weight: 400; line-height: 1.08; letter-spacing: -.4px; }
