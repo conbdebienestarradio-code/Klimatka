@@ -954,7 +954,7 @@ window.location.assign("/");
                 return (
                   <button
                     type="button"
-                    className={`sidebar-company-item ${isCurrent ? "sidebar-company-current" : ""}`}
+                    className={`nav-item sidebar-company-item ${isCurrent ? "nav-active sidebar-company-current" : ""}`}
                     key={company.id}
                     onClick={() => void switchCompany(company.id)}
                     disabled={isCurrent || switchingCompanyId !== ""}

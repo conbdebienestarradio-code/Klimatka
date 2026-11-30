@@ -110,6 +110,14 @@
 .nav-active, .nav-active:hover { color: #f8fbf6; background: #2c5949; font-weight: 600; }
 .nav-active::before { content: ""; position: absolute; left: -16px; width: 3px; height: 20px; border-radius: 0 4px 4px 0; background: #cde598; }
 .nav-active > svg { color: #d0e89b; }
+.sidebar-company-list { display: grid; gap: 4px; }
+.sidebar-company-item { height: auto; min-height: 54px; padding-top: 7px; padding-bottom: 7px; }
+.sidebar-company-item:disabled { cursor: default; }
+.sidebar-company-copy { min-width: 0; display: grid; gap: 3px; flex: 1; }
+.sidebar-company-copy b { overflow: hidden; color: #f0f3ee; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-company-copy small { overflow: hidden; color: #9db3a8; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-company-avatar { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 9px; color: #194233; background: #d1dda5; font-size: 10px; font-weight: 700; }
+.sidebar-company-error { margin: 6px 10px 0; color: #ffb9ad; font-size: 10px; line-height: 1.4; }
 .nav-count { margin-left: auto; min-width: 22px; padding: 3px 5px; border-radius: 6px; background: rgba(212,230,160,.15); color: #d7e8ad; text-align: center; font-size: 9px; }
 .sidebar-bottom { margin-top: auto; }
 .help-card { position: relative; margin: 0 4px 19px; padding: 15px 13px 13px; border: 1px solid #35584a; border-radius: 12px; background: linear-gradient(140deg, rgba(255,255,255,.07), rgba(255,255,255,.025)); }
