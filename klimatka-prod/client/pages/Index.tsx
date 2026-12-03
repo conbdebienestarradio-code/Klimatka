@@ -856,6 +856,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
         await buildMeasurementWorkbook(activityOptions, kind === "matrix-data" ? {
           companyName: identity.company.name,
           periodLabel: selectedPeriodLabel,
+          period,
           runs: exportRuns,
         } : undefined).toFile(files[kind]);
       }

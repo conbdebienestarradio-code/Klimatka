@@ -238,12 +238,12 @@ function values(row: CellObject[]) {
   return row.map(({ value }) => value);
 }
 
-const workbookSheets = ["Consolidado", "Electricidad", "Combustibles", "Agua", "Residuos", "Materiales", "Empaques", "Refrigerantes", "Emisiones al aire", "Inteligencia artificial", "Internet", "Distancia recorrida", "Guía de uso"];
+const workbookSheets = ["Consolidado", "Indicadores y metas", "Serie mensual", "Electricidad", "Combustibles", "Agua", "Residuos", "Materiales", "Empaques", "Refrigerantes", "Emisiones al aire", "Inteligencia artificial", "Internet", "Distancia recorrida", "Guía de uso"];
 
 describe("measurement workbook", () => {
   it("prefills indicators and suggested units, leaving only data-entry values blank", () => {
     buildMeasurementWorkbook(workbookCatalog);
-    const [main, electricity, , water, , , , , , ai, internet, , guide] = writtenSheets();
+    const [main, goals, monthly, electricity, , water, waste, , , , , ai, internet, , guide] = writtenSheets();
 
     expect(writtenSheets().map(({ sheet }) => sheet)).toEqual(workbookSheets);
     expect(main.stickyRowsCount).toBe(5);
@@ -264,6 +264,17 @@ describe("measurement workbook", () => {
     expect(rows[0][2].backgroundColor).not.toBe(rows[0][0].backgroundColor);
     expect(values(water.data[4]).slice(5, 7)).toEqual(["Agua descargada (m³)", "Agua reutilizada (m³)"]);
     expect(water.data[5][6].value).toBeUndefined();
+    expect(values(water.data[4]).slice(-6)).toEqual(["Punto o uso del agua", "Características o método de estimación", "Días cubiertos", "Promedio diario (unidad/día)", "Meta de ahorro (%)", "Acción de mejora"]);
+    expect(water.data[2][0].value).toContain("Recuperación de condensado");
+    expect(water.data[5].slice(-3)[0]).toMatchObject({ type: "Formula", value: '=IF(AND(ISNUMBER(B6),ISNUMBER(O6),O6>0),B6/O6,"")' });
+    expect(values(waste.data[4])).toContain("Tipo de residuo");
+    expect(waste.data[2][0].value).toContain("Residuos electrónicos");
+    expect(monthly.data.slice(5).map((row) => row[0].value)).toEqual(["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]);
+    expect(monthly.data[5][1].value).toBeUndefined();
+    expect(goals.data[5][2]).toMatchObject({ type: "Formula", value: '=IF(COUNT(\'Serie mensual\'!B6:B17)=0,"",SUM(\'Serie mensual\'!B6:B17))' });
+    expect(goals.data[5][10]).toMatchObject({ value: undefined, format: "0.00%", backgroundColor: "#fff6df" });
+    expect(goals.data[5][11]).toMatchObject({ type: "Formula" });
+    expect(goals.data[5][12]).toMatchObject({ type: "Formula", format: "0.00%" });
     expect(values(electricity.data[5]).slice(5, 7)).toEqual(["—", "—"]);
     expect(values(electricity.data[6]).slice(5, 7)).toEqual([undefined, undefined]);
     expect(values(ai.data[5]).slice(0, 3)).toEqual(["IA generativa", undefined, "Solicitudes"]);
@@ -287,8 +298,8 @@ describe("measurement workbook", () => {
       digitalUsage: { provider: "=2+2", inputTokens: 1200, reportedCo2eKg: 2.2 },
       snapshot: { activity: { subcategory: "GENERATIVE", facilityName: "Sede norte" } },
     });
-    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "Enero 2025", runs: [fuel, digital] });
-    const [main, , fuels, , , , , , , usage] = writtenSheets();
+    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "Enero 2025", period: "2025-01", runs: [fuel, digital] });
+    const [main, , , , fuels, , , , , , , usage] = writtenSheets();
 
     expect(writtenSheets().map(({ sheet }) => sheet)).toEqual(workbookSheets);
     expect(main.data[2][0].value).toContain("Mi empresa  ·  Período: Enero 2025  ·  2 mediciones");
@@ -308,8 +319,8 @@ describe("measurement workbook", () => {
   it("shows recorded module fields and labels modules without measurements", () => {
     const water = makeRun({ category: "WATER", activityUnit: "m3", snapshot: { activity: { subcategory: "MUNICIPAL_SUPPLY", reusedM3: 0 } } });
     const waste = makeRun({ category: "WASTE", snapshot: { activity: { wasteHazardous: false } } });
-    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "2025", runs: [water, waste] });
-    const [main, , , waterSheet, wasteSheet, , , , , ai] = writtenSheets();
+    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "2025", period: "2025", runs: [water, waste] });
+    const [main, , , , , waterSheet, wasteSheet, , , , , ai] = writtenSheets();
 
     expect(values(main.data[6]).slice(0, 2)).toEqual(["Residuos generados", "Destino no informado"]);
     expect(waterSheet.data[4][5].value).toBe("Agua reutilizada (m³)");
@@ -320,6 +331,32 @@ describe("measurement workbook", () => {
     expect(ai.data[5][0].value).toContain("Sin mediciones en este módulo");
   });
 
+  it("summarizes recorded months without projecting them or mixing electrical methods", () => {
+    const runs = [
+      makeRun({ reportingPeriod: "2025-01", co2eTotalTonnes: 2, normalizedValue: 100 }),
+      makeRun({ reportingPeriod: "2025-01", scope: "Scope 2 · Market-based", co2eTotalTonnes: 9, normalizedValue: 120 }),
+      makeRun({ reportingPeriod: "2025-04", category: "WATER", normalizedValue: 1.5, co2eTotalTonnes: 0 }),
+      makeRun({ reportingPeriod: "2025-04", category: "WASTE", normalizedValue: 0, co2eTotalTonnes: null }),
+      makeRun({ reportingPeriod: "2025-04", category: "WASTE", normalizedValue: 200, dataQualityRating: "Insuficiente" }),
+      makeRun({ reportingPeriod: "2025-04", category: "AI", co2eTotalTonnes: 40 }),
+    ];
+    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "2025", period: "2025", runs });
+    const [, goals, monthly] = writtenSheets();
+    expect(values(monthly.data[5]).slice(0, 7)).toEqual(["Enero", 2, 100, undefined, undefined, 120, 9]);
+    expect(values(monthly.data[8]).slice(0, 7)).toEqual(["Abril", 0, undefined, 1500, 0, undefined, undefined]);
+    expect(values(goals.data[5]).slice(2, 8)).toEqual([2, 2, 0, undefined, undefined, 2]);
+    expect(values(goals.data[7]).slice(2, 8)).toEqual([1500, undefined, 1500, undefined, undefined, 1]);
+    expect(values(goals.data[8]).slice(2, 8)).toEqual([0, undefined, 0, undefined, undefined, 1]);
+  });
+
+  it("shows only the selected month and does not label its data as a full quarter", () => {
+    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "Enero 2025", period: "2025-01", runs: [makeRun()] });
+    const [, goals, monthly] = writtenSheets();
+    expect(goals.data[4][2].value).toBe("Total del mes");
+    expect(values(goals.data[5]).slice(2, 8)).toEqual([2, "—", "—", "—", "—", 1]);
+    expect(monthly.data.slice(5).map((row) => row[0].value)).toEqual(["Enero"]);
+  });
+
   it("includes individual custom modules and keeps Excel sheet names valid and unique", () => {
     const custom = makeRun({ category: "CUSTOM", activityUnit: "km", scope: "Indicador ambiental · Distancia 2025", snapshot: { activity: { subcategory: "DISTANCE" } } });
     const historical = makeRun({ category: "CUSTOM", scope: "Indicador ambiental · Proyectos históricos", snapshot: { activity: { subcategory: "ARCHIVED" } } });
@@ -327,7 +364,7 @@ describe("measurement workbook", () => {
     const catalog = { ...workbookCatalog, modules: [...workbookCatalog.modules,
       { id: "OTHER", name: "agua", unit: "kg" }, { id: "LONG", name: longName, unit: "kg" }, { id: "LONG_2", name: longName, unit: "kg" },
     ] };
-    buildMeasurementWorkbook(catalog, { companyName: "Mi empresa", periodLabel: "2025", runs: [custom, historical] });
+    buildMeasurementWorkbook(catalog, { companyName: "Mi empresa", periodLabel: "2025", period: "2025", runs: [custom, historical] });
     const names = writtenSheets().map(({ sheet }) => sheet);
     expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(names.length);
     expect(names.every((name) => name.length <= 31 && !/[\\/:[\]?*]/.test(name))).toBe(true);
