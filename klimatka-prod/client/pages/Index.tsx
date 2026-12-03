@@ -50,7 +50,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
-import klimatkaLogo from "../lib/klimatka-logo.png";
+import klimatkaLogoWordmark from "../lib/klimatka-logo-wordmark.png";
 import klimatkaLogoAnimationBase from "../lib/klimatka-logo-animation-base.png";
 import CompanyAccessModal from "../components/CompanyAccessModal";
 import CollaboratorsView, { type CompanyMemberProfile } from "../components/CollaboratorsView";
@@ -464,18 +464,10 @@ function useEnvironmentalData(
 }
 
 export default function Index({ identity, onManageCompanies, onIdentityChange, demoMode = false }: { identity: AuthIdentity & { company: NonNullable<AuthIdentity["company"]> }; onManageCompanies: () => void; onIdentityChange: (identity: AuthIdentity) => void; demoMode?: boolean }) {
-  const [introComplete, setIntroComplete] = useState(demoMode);
-
-  useEffect(() => {
-    if (demoMode) return;
-    const timeout = window.setTimeout(() => setIntroComplete(true), 5_000);
-    return () => window.clearTimeout(timeout);
-  }, [demoMode]);
-
-  return introComplete ? <EnvironmentalWorkspace key={identity.company.id} identity={identity} onManageCompanies={onManageCompanies} onIdentityChange={onIdentityChange} demoMode={demoMode} /> : <LaunchScreen />;
+  return <EnvironmentalWorkspace key={identity.company.id} identity={identity} onManageCompanies={onManageCompanies} onIdentityChange={onIdentityChange} demoMode={demoMode} />;
 }
 
-function LaunchScreen() {
+export function LaunchScreen() {
   return (
     <main className="launch-screen" aria-busy="true">
       <div className="launch-card">
@@ -818,28 +810,60 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     setNotice("Reporte ejecutivo descargado en formato PDF.");
   };
 
-  const downloadPowerBiData = async () => {
-    const response = await appFetch("/api/environment/runs/export");
-    if (!response.ok) {
-      setNotice("No fue posible preparar la exportación de datos.");
-      return;
+  const downloadMeasurements = async (kind: "power-bi" | "matrix-template" | "matrix-data") => {
+    const period = periodMode === "MENSUAL" ? `${selectedYear}-${selectedMonth}` : selectedYear;
+    const files = {
+      "power-bi": "datos-ambientales-power-bi.csv",
+      "matrix-template": "plantilla-matriz-mediciones.xlsx",
+      "matrix-data": `matriz-mediciones-${period}.xlsx`,
+    };
+    const messages = {
+      "power-bi": "Datos ambientales descargados para Power BI.",
+      "matrix-template": "Plantilla descargada. Completa las celdas amarillas.",
+      "matrix-data": `Matriz de Medición de ${selectedPeriodLabel} descargada con los datos guardados.`,
+    };
+
+    try {
+      let exportRuns: CalculationResult[] = [];
+      if (kind !== "matrix-template") {
+        const response = await appFetch("/api/environment/runs/export", { cache: "no-store" });
+        if (!response.ok) throw new Error("No fue posible preparar la exportación de datos.");
+        exportRuns = await response.json() as CalculationResult[];
+        if (kind === "matrix-data") {
+          exportRuns = exportRuns.filter((run) => periodMode === "MENSUAL"
+            ? run.reportingPeriod === period
+            : run.reportingPeriod.startsWith(`${period}-`));
+        }
+        if (!exportRuns.length) {
+          setNotice(kind === "matrix-data"
+            ? `No hay mediciones en ${selectedPeriodLabel} para descargar.`
+            : "No hay registros ambientales para exportar.");
+          return;
+        }
+      }
+
+      if (kind === "power-bi") {
+        const { buildMeasurementCsv } = await import("../lib/environment-report");
+        const blob = new Blob([buildMeasurementCsv(exportRuns)], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = files[kind];
+        link.click();
+        URL.revokeObjectURL(url);
+      } else {
+        const { buildMeasurementWorkbook } = await import("../lib/measurement-matrix");
+        await buildMeasurementWorkbook(activityOptions, kind === "matrix-data" ? {
+          companyName: identity.company.name,
+          periodLabel: selectedPeriodLabel,
+          period,
+          runs: exportRuns,
+        } : undefined).toFile(files[kind]);
+      }
+      setNotice(messages[kind]);
+    } catch {
+      setNotice("No fue posible preparar la descarga. Inténtalo de nuevo.");
     }
-    const exportRuns = (await response.json()) as CalculationResult[];
-    if (!exportRuns.length) {
-      setNotice("No hay registros ambientales para exportar.");
-      return;
-    }
-    const { buildPowerBiCsv } = await import("../lib/environment-report");
-    const blob = new Blob([buildPowerBiCsv(exportRuns)], {
-      type: "text/csv;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "datos-ambientales-power-bi.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-    setNotice("Datos tabulares del período descargados para Power BI.");
   };
 
   const switchCompany = async (companyId: string) => {
@@ -918,6 +942,7 @@ window.location.assign("/");
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
+        <div className="sidebar-wordmark"><img src={klimatkaLogoWordmark} alt="Klimatka" width={938} height={182} /></div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" className={`workspace-select workspace-select-button ${identity.companies.length > 1 ? "workspace-select-has-companies" : ""}`} aria-label="Abrir menú de cuenta" title="Abrir menú de cuenta">
@@ -962,7 +987,7 @@ window.location.assign("/");
                 return (
                   <button
                     type="button"
-                    className={`sidebar-company-item ${isCurrent ? "sidebar-company-current" : ""}`}
+                    className={`nav-item sidebar-company-item ${isCurrent ? "nav-active sidebar-company-current" : ""}`}
                     key={company.id}
                     onClick={() => void switchCompany(company.id)}
                     disabled={isCurrent || switchingCompanyId !== ""}
@@ -1021,6 +1046,7 @@ window.location.assign("/");
 
       <main className="main-shell">
         <header className="topbar">
+          <img className="topbar-wordmark" src={klimatkaLogoWordmark} alt="Klimatka" width={938} height={182} />
           <button
             className="icon-button mobile-menu"
             onClick={() => setMobileNavOpen(true)}
@@ -1091,12 +1117,6 @@ window.location.assign("/");
               </button>
             </div>
           )}
-          <div className="content-branding">
-            <img
-              src={klimatkaLogo}
-              alt="Klimatka, plataforma de inteligencia ambiental"
-            />
-          </div>
           {loading ? (
             <div className="loading-state">
               <LoaderCircle className="spin" size={24} />
@@ -1131,7 +1151,9 @@ window.location.assign("/");
                   onBrowse={() => setView("Registros")}
                   onQuality={identity.role === "admin" ? () => setView("Calidad") : undefined}
                   onExport={downloadReport}
-                  onExportPowerBi={downloadPowerBiData}
+                  onExportPowerBi={() => void downloadMeasurements("power-bi")}
+                  onDownloadMatrixTemplate={() => void downloadMeasurements("matrix-template")}
+                  onDownloadMatrixData={() => void downloadMeasurements("matrix-data")}
                 />
               )}
               {(view === "Registros" || view === "Mi actividad") && (
@@ -1230,6 +1252,8 @@ function Dashboard({
   onQuality,
   onExport,
   onExportPowerBi,
+  onDownloadMatrixTemplate,
+  onDownloadMatrixData,
 }: {
   downloadsAllowed: boolean;
   overview: EnvironmentalOverview | null;
@@ -1251,6 +1275,8 @@ function Dashboard({
   onQuality?: () => void;
   onExport: () => void;
   onExportPowerBi: () => void;
+  onDownloadMatrixTemplate: () => void;
+  onDownloadMatrixData: () => void;
 }) {
   const hasRuns = runs.length > 0;
   const emissionsRuns = runs.filter(
@@ -1571,6 +1597,12 @@ function Dashboard({
           </button>
           <button className="button-secondary" onClick={onExportPowerBi}>
             <FileBarChart2 size={16} /> Datos para Power BI
+          </button>
+          <button className="button-secondary" onClick={onDownloadMatrixTemplate}>
+            <Download size={16} /> Descargar Plantilla
+          </button>
+          <button className="button-secondary" onClick={onDownloadMatrixData}>
+            <Download size={16} /> Matriz de Medición
           </button>
           {downloadsAllowed && (
             <a

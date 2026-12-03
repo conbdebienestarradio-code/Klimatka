@@ -197,6 +197,7 @@ environmentRouter.get("/runs", async (req, res) => {
   }
 });
 environmentRouter.get("/runs/export", async (req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
     const runs = await withEnvironmentCache(async () => {
       await syncTenant(req);

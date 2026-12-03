@@ -39,7 +39,7 @@ async function request(path: string, body?: unknown, method?: string, cookie = s
     headers,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  return { status: response.status, body: response.status === 204 ? {} : await response.json() as Record<string, any>, setCookie: response.headers.get("set-cookie") };
+  return { status: response.status, body: response.status === 204 ? {} : await response.json() as Record<string, any>, setCookie: response.headers.get("set-cookie"), headers: response.headers };
 }
 
 beforeAll(async () => {
@@ -297,8 +297,9 @@ describe.sequential("environmental calculation API", () => {
     expect(created.status).toBe(201);
     const invalidUpdate = await request(`/api/environment/runs/${created.body.calculationId}`, { ...input, activityValue: -1 }, "PATCH");
     expect(invalidUpdate.status).toBe(400);
-    const unchanged = await request(`/api/environment/runs?year=2026`);
-    expect(unchanged.body.find((run: Record<string, any>) => run.calculationId === created.body.calculationId).activityValue).toBe(15000);
+    const unchanged = await request("/api/environment/runs/export");
+    expect(unchanged.headers.get("cache-control")).toBe("no-store");
+    expect(unchanged.body).toContainEqual(expect.objectContaining({ calculationId: created.body.calculationId, activityValue: 15000 }));
 
     const revisedInput = { ...input, activityValue: 20000 };
     const updated = await request(`/api/environment/runs/${created.body.calculationId}`, revisedInput, "PATCH");
@@ -307,6 +308,10 @@ describe.sequential("environmental calculation API", () => {
     expect(updated.body.activityValue).toBe(20000);
     expect(updated.body.co2eTotalTonnes).toBe(9);
     expect(updated.body.snapshot.revision).toBe(2);
+    const exportAfterEdit = await request("/api/environment/runs/export");
+    expect(exportAfterEdit.body.filter((run: Record<string, any>) => run.calculationId === created.body.calculationId)).toEqual([
+      expect.objectContaining({ activityValue: 20000, co2eTotalTonnes: 9 }),
+    ]);
 
     const history = await request(`/api/environment/runs/${created.body.calculationId}/history`);
     expect(history.body).toHaveLength(1);
@@ -317,6 +322,7 @@ describe.sequential("environmental calculation API", () => {
     expect(deleted.status).toBe(200);
     expect(deleted.body.calculationId).toBe(created.body.calculationId);
     expect((await request("/api/environment/runs?year=2026")).body.some((run: Record<string, any>) => run.calculationId === created.body.calculationId)).toBe(false);
+    expect((await request("/api/environment/runs/export")).body).not.toContainEqual(expect.objectContaining({ calculationId: created.body.calculationId }));
     expect((await request("/api/environment/overview")).body.totals.co2eTonnes).toBe(baseline);
     const finalHistory = await request(`/api/environment/runs/${created.body.calculationId}/history`);
     expect(finalHistory.body).toHaveLength(2);

@@ -12,7 +12,7 @@ import { appFetch, getDemoIdentity, isDemoMode, saveDemoIdentity } from "./lib/d
 import AuthPage from "./pages/Auth";
 import CompanyManager from "./pages/CompanyManager";
 import PasswordRecovery from "./pages/PasswordRecovery";
-import Index from "./pages/Index";
+import Index, { LaunchScreen } from "./pages/Index";
 import PlatformAdminPage from "./pages/PlatformAdmin";
 import NotFound from "./pages/NotFound";
 import IdleSessionTimeout from "./components/IdleSessionTimeout";
@@ -45,14 +45,27 @@ function ProtectedIndex() {
     return <Index identity={identity as AuthIdentity & { company: NonNullable<AuthIdentity["company"]> }} onManageCompanies={() => setManageCompanies(true)} demoMode />;
   }
   if (identity === undefined) return <main className="auth-loading">Comprobando el acceso…</main>;
-  if (!identity) return <Navigate to="/register" replace />;
+  if (!identity) return <Navigate to="/login" replace />;
   if (!identity.company || manageCompanies) return <CompanyManager identity={identity} onIdentityChange={setIdentity} onContinue={() => setManageCompanies(false)} />;
   return <Index identity={identity as AuthIdentity & { company: NonNullable<AuthIdentity["company"]> }} onManageCompanies={() => setManageCompanies(true)} />;
 }
 
 const queryClient = new QueryClient();
 
-const App = () => (
+const App = () => {
+  const [introComplete, setIntroComplete] = useState(() =>
+    window.location.pathname !== "/" || window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+
+  useEffect(() => {
+    if (introComplete) return;
+    const timeout = window.setTimeout(() => setIntroComplete(true), 5_000);
+    return () => window.clearTimeout(timeout);
+  }, [introComplete]);
+
+  if (!introComplete) return <LaunchScreen />;
+
+  return (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
@@ -72,6 +85,7 @@ const App = () => (
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>
-);
+  );
+};
 
 createRoot(document.getElementById("root")!).render(<App />);

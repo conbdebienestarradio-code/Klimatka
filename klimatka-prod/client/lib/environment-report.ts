@@ -307,7 +307,7 @@ export function createEnvironmentalReport(
   };
 }
 
-export function buildPowerBiCsv(runs: CalculationResult[]) {
+export function buildMeasurementCsv(runs: CalculationResult[]) {
   const headers = [
     "Periodo",
     "Instalacion",
