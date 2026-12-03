@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import writeXlsxFile, { type CellObject } from "write-excel-file/browser";
 import type { CalculationResult } from "@shared/environment";
 import {
   buildEnvironmentalReportPdf,
   buildMeasurementCsv,
   createEnvironmentalReport,
 } from "./environment-report";
+import { buildMeasurementWorkbook } from "./measurement-matrix";
+
+vi.mock("write-excel-file/browser", () => ({ default: vi.fn() }));
 
 function makeRun(
   overrides: Partial<CalculationResult> = {},
@@ -185,7 +189,7 @@ describe("environmental executive PDF report", () => {
     expect(csv).toContain('"4","0.5","2.2",,"Uso digital');
   });
 
-  it("uses the same headers for the blank template and the populated matrix", () => {
+  it("keeps the Power BI CSV headers and measurement values consistent", () => {
     const template = buildMeasurementCsv([]);
     const [headers, row, ...extraRows] = buildMeasurementCsv([makeRun()]).split("\r\n");
 
@@ -216,5 +220,49 @@ describe("environmental executive PDF report", () => {
     ).toBeGreaterThanOrEqual(2);
     expect(pdf.getNumberOfPages()).toBeGreaterThanOrEqual(2);
     expect(pdf.getNumberOfPages()).toBeLessThan(9);
+  });
+});
+
+function writtenSheets() {
+  return vi.mocked(writeXlsxFile).mock.lastCall?.[0] as { sheet: string; data: CellObject[][]; stickyRowsCount?: number }[];
+}
+
+describe("measurement workbook", () => {
+  it("provides styled blank rows and a separate guide without sample measurements", () => {
+    buildMeasurementWorkbook();
+    const sheets = writtenSheets();
+
+    expect(sheets.map(({ sheet }) => sheet)).toEqual(["Mediciones", "Uso digital", "Guía de uso"]);
+    expect(sheets[0].stickyRowsCount).toBe(5);
+    expect(sheets[0].data[4].map(({ value }) => value)).toContain("Documento de respaldo");
+    expect(sheets[0].data[4][0].backgroundColor).not.toBe(sheets[0].data[4][9].backgroundColor);
+    expect(sheets.slice(0, 2).every(({ data }) => data.slice(5).flat().every(({ value }) => value === undefined))).toBe(true);
+    expect(sheets[2].data[2][0].value).toContain("no modifica los registros");
+  });
+
+  it("labels measurements in Spanish and preserves typed values and digital impact separately", () => {
+    const fuel = makeRun({
+      category: "FUEL", activityUnit: "liter", activityValue: 125.75, co2eTotalTonnes: 0,
+      snapshot: { activity: { subcategory: "DIESEL_GENERIC", facilityName: "Sede norte", sourceType: "MEDICION_DIRECTA", sourceReference: "Bitácora de combustible" } },
+    });
+    const digital = makeRun({
+      category: "AI", co2eTotalTonnes: null,
+      digitalUsage: { provider: "=2+2", inputTokens: 1200, reportedCo2eKg: 2.2 },
+      snapshot: { activity: { subcategory: "GENERATIVE", facilityName: "Sede norte" } },
+    });
+    buildMeasurementWorkbook({
+      companyName: "Mi empresa", periodLabel: "Enero 2025", runs: [fuel, digital],
+      catalog: { fuels: [{ code: "DIESEL_GENERIC", name: "Diésel" }], water: [], wasteDestinations: [], materials: [], packaging: [], refrigerants: [], modules: [] },
+    });
+    const [main, usage] = writtenSheets();
+
+    expect(main.data[2][0].value).toContain("Mi empresa  ·  Período: Enero 2025  ·  2 mediciones");
+    expect(main.data[5].slice(0, 10).map(({ value }) => value)).toEqual([
+      new Date("2025-01-01T00:00:00.000Z"), "Sede norte", "Combustible", "Diésel", 125.75, "Litros (L)", "Venezuela", "Medición directa", "Bitácora de combustible", 0,
+    ]);
+    expect(main.data[6][9].value).toBeUndefined();
+    expect(usage.data.slice(5)).toHaveLength(1);
+    expect(usage.data[5][3]).toMatchObject({ value: "=2+2", type: undefined });
+    expect(usage.data[5][11]).toMatchObject({ type: Number, value: 2.2 });
   });
 });

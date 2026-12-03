@@ -810,12 +810,12 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     setNotice("Reporte ejecutivo descargado en formato PDF.");
   };
 
-  const downloadCsv = async (kind: "power-bi" | "matrix-template" | "matrix-data") => {
+  const downloadMeasurements = async (kind: "power-bi" | "matrix-template" | "matrix-data") => {
     const period = periodMode === "MENSUAL" ? `${selectedYear}-${selectedMonth}` : selectedYear;
     const files = {
       "power-bi": "datos-ambientales-power-bi.csv",
-      "matrix-template": "plantilla-matriz-mediciones.csv",
-      "matrix-data": `matriz-mediciones-${period}.csv`,
+      "matrix-template": "plantilla-matriz-mediciones.xlsx",
+      "matrix-data": `matriz-mediciones-${period}.xlsx`,
     };
     const messages = {
       "power-bi": "Datos ambientales descargados para Power BI.",
@@ -842,16 +842,24 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
         }
       }
 
-      const { buildMeasurementCsv } = await import("../lib/environment-report");
-      const blob = new Blob([buildMeasurementCsv(exportRuns)], {
-        type: "text/csv;charset=utf-8",
-      });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = files[kind];
-      link.click();
-      URL.revokeObjectURL(url);
+      if (kind === "power-bi") {
+        const { buildMeasurementCsv } = await import("../lib/environment-report");
+        const blob = new Blob([buildMeasurementCsv(exportRuns)], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = files[kind];
+        link.click();
+        URL.revokeObjectURL(url);
+      } else {
+        const { buildMeasurementWorkbook } = await import("../lib/measurement-matrix");
+        await buildMeasurementWorkbook(kind === "matrix-data" ? {
+          companyName: identity.company.name,
+          periodLabel: selectedPeriodLabel,
+          runs: exportRuns,
+          catalog: activityOptions,
+        } : undefined).toFile(files[kind]);
+      }
       setNotice(messages[kind]);
     } catch {
       setNotice("No fue posible preparar la descarga. Inténtalo de nuevo.");
@@ -1147,9 +1155,9 @@ window.location.assign("/");
                   onBrowse={() => setView("Registros")}
                   onQuality={identity.role === "admin" ? () => setView("Calidad") : undefined}
                   onExport={downloadReport}
-                  onExportPowerBi={() => void downloadCsv("power-bi")}
-                  onDownloadMatrixTemplate={() => void downloadCsv("matrix-template")}
-                  onDownloadMatrixData={() => void downloadCsv("matrix-data")}
+                  onExportPowerBi={() => void downloadMeasurements("power-bi")}
+                  onDownloadMatrixTemplate={() => void downloadMeasurements("matrix-template")}
+                  onDownloadMatrixData={() => void downloadMeasurements("matrix-data")}
                 />
               )}
               {(view === "Registros" || view === "Mi actividad") && (
