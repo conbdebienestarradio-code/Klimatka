@@ -121,7 +121,7 @@ function tableSheet(
     }));
   }
 
-  return { sheet: name, data, columns: columns.map(({ width }) => ({ width })), stickyRowsCount: 5, showGridLines: false, orientation: "landscape" as const, zoomScale: 90 };
+  return { sheet: name, data, columns: columns.map(({ width }) => ({ width })), stickyRowsCount: 5, showGridLines: false, orientation: "landscape" as const, zoomScale: 0.85 };
 }
 
 function getCatalog(catalog: MeasurementCatalog | null): Partial<Record<ActivityCategory, CatalogEntry[]>> {

@@ -241,6 +241,13 @@ function values(row: CellObject[]) {
 const workbookSheets = ["Consolidado", "Indicadores y metas", "Serie mensual", "Electricidad", "Combustibles", "Agua", "Residuos", "Materiales", "Empaques", "Refrigerantes", "Emisiones al aire", "Inteligencia artificial", "Internet", "Distancia recorrida", "Guía de uso"];
 
 describe("measurement workbook", () => {
+  it("opens each measurement sheet at 85% zoom", () => {
+    buildMeasurementWorkbook(workbookCatalog);
+    for (const sheet of writtenSheets().filter(({ sheet }) => sheet !== "Guía de uso")) {
+      expect(sheet).toHaveProperty("zoomScale", 0.85);
+    }
+  });
+
   it("prefills indicators and suggested units, leaving only data-entry values blank", () => {
     buildMeasurementWorkbook(workbookCatalog);
     const [main, goals, monthly, electricity, , water, waste, , , , , ai, internet, , guide] = writtenSheets();
