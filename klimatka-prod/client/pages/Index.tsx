@@ -853,11 +853,10 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
         URL.revokeObjectURL(url);
       } else {
         const { buildMeasurementWorkbook } = await import("../lib/measurement-matrix");
-        await buildMeasurementWorkbook(kind === "matrix-data" ? {
+        await buildMeasurementWorkbook(activityOptions, kind === "matrix-data" ? {
           companyName: identity.company.name,
           periodLabel: selectedPeriodLabel,
           runs: exportRuns,
-          catalog: activityOptions,
         } : undefined).toFile(files[kind]);
       }
       setNotice(messages[kind]);
