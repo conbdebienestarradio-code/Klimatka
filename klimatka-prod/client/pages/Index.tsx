@@ -50,7 +50,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
-import klimatkaLogo from "../lib/klimatka-logo.png";
+import klimatkaLogoWordmark from "../lib/klimatka-logo-wordmark.png";
 import klimatkaLogoAnimationBase from "../lib/klimatka-logo-animation-base.png";
 import CompanyAccessModal from "../components/CompanyAccessModal";
 import CollaboratorsView, { type CompanyMemberProfile } from "../components/CollaboratorsView";
@@ -942,6 +942,7 @@ window.location.assign("/");
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
+        <div className="sidebar-wordmark"><img src={klimatkaLogoWordmark} alt="Klimatka" width={938} height={182} /></div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" className={`workspace-select workspace-select-button ${identity.companies.length > 1 ? "workspace-select-has-companies" : ""}`} aria-label="Abrir menú de cuenta" title="Abrir menú de cuenta">
@@ -1045,6 +1046,7 @@ window.location.assign("/");
 
       <main className="main-shell">
         <header className="topbar">
+          <img className="topbar-wordmark" src={klimatkaLogoWordmark} alt="Klimatka" width={938} height={182} />
           <button
             className="icon-button mobile-menu"
             onClick={() => setMobileNavOpen(true)}
@@ -1115,12 +1117,6 @@ window.location.assign("/");
               </button>
             </div>
           )}
-          <div className="content-branding">
-            <img
-              src={klimatkaLogo}
-              alt="Klimatka, plataforma de inteligencia ambiental"
-            />
-          </div>
           {loading ? (
             <div className="loading-state">
               <LoaderCircle className="spin" size={24} />

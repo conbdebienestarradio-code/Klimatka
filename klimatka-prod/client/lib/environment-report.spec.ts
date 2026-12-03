@@ -241,6 +241,19 @@ function values(row: CellObject[]) {
 const workbookSheets = ["Consolidado", "Indicadores y metas", "Serie mensual", "Electricidad", "Combustibles", "Agua", "Residuos", "Materiales", "Empaques", "Refrigerantes", "Emisiones al aire", "Inteligencia artificial", "Internet", "Distancia recorrida", "Guía de uso"];
 
 describe("measurement workbook", () => {
+  it("embeds the Klimatka wordmark in the top-left corner of every sheet", () => {
+    buildMeasurementWorkbook(workbookCatalog);
+    for (const sheet of writtenSheets()) {
+      expect(sheet).toHaveProperty("images", [expect.objectContaining({
+        anchor: { row: 1, column: 1 },
+        content: expect.any(ArrayBuffer),
+        contentType: "image/png",
+        title: "Klimatka",
+      })]);
+      expect(sheet.data[0][2].value).toBe("Generado por Klimatka");
+    }
+  });
+
   it("opens each measurement sheet at 85% zoom", () => {
     buildMeasurementWorkbook(workbookCatalog);
     for (const sheet of writtenSheets().filter(({ sheet }) => sheet !== "Guía de uso")) {

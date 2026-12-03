@@ -1,5 +1,6 @@
 import writeXlsxFile, { type CellObject, type Row } from "write-excel-file/browser";
 import { activityCategories, type ActivityCategory, type CalculationResult, type EnvironmentalInput } from "@shared/environment";
+import klimaWordmark from "./klimatka-logo-wordmark.png?inline";
 
 type CatalogEntry = { code: string; name: string; unit?: string };
 type MeasurementCatalog = {
@@ -75,6 +76,11 @@ function band(value: string, size: number, style: Omit<CellObject, "value" | "co
   return [{ ...baseStyle, indent: 1, value, columnSpan: size, ...style }, ...Array<null>(size - 1).fill(null)];
 }
 
+function brandBand(width: number): Row {
+  const style = { height: 33, backgroundColor: "#ffffff", textColor: forest, fontWeight: "bold" } as const;
+  return [...band("", 2, style), ...band("Generado por Klimatka", width - 2, style)];
+}
+
 function tableSheet(
   name: string, title: string, subtitle: string, columns: Column[], rows: MatrixValue[][],
   groups: { label: string; size: number; color: string }[], isTemplate: boolean,
@@ -82,7 +88,7 @@ function tableSheet(
   const width = columns.length;
   const accents = groups.flatMap(({ size, color }) => Array<string>(size).fill(color));
   const data: Row[] = [
-    band("KLIMATKA  /  INTELIGENCIA AMBIENTAL", width, { height: 23, backgroundColor: forest, textColor: "#d3e79e", fontWeight: "bold" }),
+    brandBand(width),
     band(title, width, { height: 36, backgroundColor: forest, textColor: "#ffffff", fontSize: 21, fontWeight: "bold" }),
     band(subtitle, width, { height: 28, backgroundColor: "#e9f3ec", textColor: forest, wrap: true }),
     groups.flatMap(({ label, size, color }) => band(label, size, { height: 24, backgroundColor: color, textColor: "#ffffff", fontWeight: "bold" })),
@@ -333,7 +339,7 @@ function guideSheet(isTemplate: boolean) {
     ["Separa los factores eléctricos y el impacto digital", "El seguimiento muestra el factor de red y el contractual por separado para no sumar dos veces la electricidad. Las emisiones digitales informadas por el proveedor quedan fuera del inventario."],
   ];
   const data = [
-    band("KLIMATKA  /  INTELIGENCIA AMBIENTAL", 4, { height: 23, backgroundColor: forest, textColor: "#d3e79e", fontWeight: "bold" }),
+    brandBand(4),
     band("Guía de uso de la matriz", 4, { height: 37, backgroundColor: forest, textColor: "#ffffff", fontSize: 21, fontWeight: "bold" }),
     band("Editar este archivo no modifica los registros de la plataforma ni calcula emisiones.", 4, { height: 28, backgroundColor: "#e9f3ec", textColor: forest, wrap: true }),
     ...sections.flatMap(([label, text], index) => [
@@ -434,5 +440,9 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
     return tableSheet(sheet, title, subtitle, columns, rowsWithTracking, groups, isTemplate);
   });
 
-  return writeXlsxFile([main, ...trackingSheets(exportData), ...sheets, guideSheet(isTemplate)]);
+  const content = Uint8Array.from(atob(klimaWordmark.slice(klimaWordmark.indexOf(",") + 1)), (character) => character.charCodeAt(0)).buffer;
+  return writeXlsxFile([main, ...trackingSheets(exportData), ...sheets, guideSheet(isTemplate)].map((sheet) => ({
+    ...sheet,
+    images: [{ content, contentType: "image/png", anchor: { row: 1, column: 1 }, width: 135, height: 26, dpi: 96, offsetX: 10, offsetY: 9, title: "Klimatka", description: "Logo de Klimatka" }],
+  })));
 }
