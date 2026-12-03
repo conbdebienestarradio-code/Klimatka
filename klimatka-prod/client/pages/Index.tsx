@@ -810,28 +810,52 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     setNotice("Reporte ejecutivo descargado en formato PDF.");
   };
 
-  const downloadPowerBiData = async () => {
-    const response = await appFetch("/api/environment/runs/export");
-    if (!response.ok) {
-      setNotice("No fue posible preparar la exportación de datos.");
-      return;
+  const downloadCsv = async (kind: "power-bi" | "matrix-template" | "matrix-data") => {
+    const period = periodMode === "MENSUAL" ? `${selectedYear}-${selectedMonth}` : selectedYear;
+    const files = {
+      "power-bi": "datos-ambientales-power-bi.csv",
+      "matrix-template": "plantilla-matriz-mediciones.csv",
+      "matrix-data": `matriz-mediciones-${period}.csv`,
+    };
+    const messages = {
+      "power-bi": "Datos ambientales descargados para Power BI.",
+      "matrix-template": "Plantilla vacía de mediciones descargada.",
+      "matrix-data": `Matriz de mediciones de ${selectedPeriodLabel} descargada.`,
+    };
+
+    try {
+      let exportRuns: CalculationResult[] = [];
+      if (kind !== "matrix-template") {
+        const response = await appFetch("/api/environment/runs/export");
+        if (!response.ok) throw new Error("No fue posible preparar la exportación de datos.");
+        exportRuns = await response.json() as CalculationResult[];
+        if (kind === "matrix-data") {
+          exportRuns = exportRuns.filter((run) => periodMode === "MENSUAL"
+            ? run.reportingPeriod === period
+            : run.reportingPeriod.startsWith(`${period}-`));
+        }
+        if (!exportRuns.length) {
+          setNotice(kind === "matrix-data"
+            ? `No hay mediciones en ${selectedPeriodLabel} para descargar.`
+            : "No hay registros ambientales para exportar.");
+          return;
+        }
+      }
+
+      const { buildMeasurementCsv } = await import("../lib/environment-report");
+      const blob = new Blob([buildMeasurementCsv(exportRuns)], {
+        type: "text/csv;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = files[kind];
+      link.click();
+      URL.revokeObjectURL(url);
+      setNotice(messages[kind]);
+    } catch {
+      setNotice("No fue posible preparar la descarga. Inténtalo de nuevo.");
     }
-    const exportRuns = (await response.json()) as CalculationResult[];
-    if (!exportRuns.length) {
-      setNotice("No hay registros ambientales para exportar.");
-      return;
-    }
-    const { buildPowerBiCsv } = await import("../lib/environment-report");
-    const blob = new Blob([buildPowerBiCsv(exportRuns)], {
-      type: "text/csv;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "datos-ambientales-power-bi.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-    setNotice("Datos tabulares del período descargados para Power BI.");
   };
 
   const switchCompany = async (companyId: string) => {
@@ -1123,7 +1147,9 @@ window.location.assign("/");
                   onBrowse={() => setView("Registros")}
                   onQuality={identity.role === "admin" ? () => setView("Calidad") : undefined}
                   onExport={downloadReport}
-                  onExportPowerBi={downloadPowerBiData}
+                  onExportPowerBi={() => void downloadCsv("power-bi")}
+                  onDownloadMatrixTemplate={() => void downloadCsv("matrix-template")}
+                  onDownloadMatrixData={() => void downloadCsv("matrix-data")}
                 />
               )}
               {(view === "Registros" || view === "Mi actividad") && (
@@ -1222,6 +1248,8 @@ function Dashboard({
   onQuality,
   onExport,
   onExportPowerBi,
+  onDownloadMatrixTemplate,
+  onDownloadMatrixData,
 }: {
   downloadsAllowed: boolean;
   overview: EnvironmentalOverview | null;
@@ -1243,6 +1271,8 @@ function Dashboard({
   onQuality?: () => void;
   onExport: () => void;
   onExportPowerBi: () => void;
+  onDownloadMatrixTemplate: () => void;
+  onDownloadMatrixData: () => void;
 }) {
   const hasRuns = runs.length > 0;
   const emissionsRuns = runs.filter(
@@ -1563,6 +1593,12 @@ function Dashboard({
           </button>
           <button className="button-secondary" onClick={onExportPowerBi}>
             <FileBarChart2 size={16} /> Datos para Power BI
+          </button>
+          <button className="button-secondary" onClick={onDownloadMatrixTemplate}>
+            <Download size={16} /> Descargar plantilla vacía
+          </button>
+          <button className="button-secondary" onClick={onDownloadMatrixData}>
+            <Download size={16} /> Descargar matriz con datos
           </button>
           {downloadsAllowed && (
             <a

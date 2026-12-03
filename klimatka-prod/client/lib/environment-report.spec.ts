@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CalculationResult } from "@shared/environment";
 import {
   buildEnvironmentalReportPdf,
-  buildPowerBiCsv,
+  buildMeasurementCsv,
   createEnvironmentalReport,
 } from "./environment-report";
 
@@ -178,16 +178,27 @@ describe("environmental executive PDF report", () => {
     expect(report.digitalUsage.internet.usageTotal).toBe(15);
     expect(report.digitalUsage.internet.uploadGb.value).toBe(3);
 
-    const csv = buildPowerBiCsv([ai, internet]);
+    const csv = buildMeasurementCsv([ai, internet]);
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     expect(csv).toContain("GEI digital reportado kgCO2e");
     expect(csv).toContain("Proveedor IA");
     expect(csv).toContain('"4","0.5","2.2",,"Uso digital');
   });
 
+  it("uses the same headers for the blank template and the populated matrix", () => {
+    const template = buildMeasurementCsv([]);
+    const [headers, row, ...extraRows] = buildMeasurementCsv([makeRun()]).split("\r\n");
+
+    expect(template).toBe(headers);
+    expect(template).toMatch(/^\uFEFF"Periodo","Instalacion","Modulo"/);
+    expect(row).toContain('"2025-01","Sede principal"');
+    expect(row).toContain('"1000","kWh"');
+    expect(extraRows).toHaveLength(0);
+  });
+
   it("escapes spreadsheet formulas in exported text values", () => {
     const run = makeRun({ digitalUsage: { provider: "=2+2" } });
-    expect(buildPowerBiCsv([run])).toContain('"\'=2+2"');
+    expect(buildMeasurementCsv([run])).toContain('"\'=2+2"');
   });
 
   it("generates a PDF document instead of a serialized data file", () => {
