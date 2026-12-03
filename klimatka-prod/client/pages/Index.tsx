@@ -819,14 +819,14 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     };
     const messages = {
       "power-bi": "Datos ambientales descargados para Power BI.",
-      "matrix-template": "Plantilla vacía de mediciones descargada.",
-      "matrix-data": `Matriz de mediciones de ${selectedPeriodLabel} descargada.`,
+      "matrix-template": "Plantilla descargada. Completa las celdas amarillas.",
+      "matrix-data": `Matriz de Medición de ${selectedPeriodLabel} descargada con los datos guardados.`,
     };
 
     try {
       let exportRuns: CalculationResult[] = [];
       if (kind !== "matrix-template") {
-        const response = await appFetch("/api/environment/runs/export");
+        const response = await appFetch("/api/environment/runs/export", { cache: "no-store" });
         if (!response.ok) throw new Error("No fue posible preparar la exportación de datos.");
         exportRuns = await response.json() as CalculationResult[];
         if (kind === "matrix-data") {
@@ -1603,10 +1603,10 @@ function Dashboard({
             <FileBarChart2 size={16} /> Datos para Power BI
           </button>
           <button className="button-secondary" onClick={onDownloadMatrixTemplate}>
-            <Download size={16} /> Descargar plantilla vacía
+            <Download size={16} /> Descargar Plantilla
           </button>
           <button className="button-secondary" onClick={onDownloadMatrixData}>
-            <Download size={16} /> Descargar matriz con datos
+            <Download size={16} /> Matriz de Medición
           </button>
           {downloadsAllowed && (
             <a
