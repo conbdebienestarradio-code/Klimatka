@@ -1,4 +1,4 @@
-import { BarChart3, Eye, EyeOff, FileText, Leaf, LoaderCircle } from "lucide-react";
+import { BarChart3, Eye, EyeOff, FileText, House, Leaf, LoaderCircle } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CompanyInvitation } from "@shared/auth";
@@ -239,6 +239,12 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
         {mode === "login" && <p className="auth-recovery-link"><Link to={demoMode ? "/recover?demo=1" : "/recover"}>¿Olvidaste tu contraseña?</Link></p>}
         {mode === "invitation" && <p className="auth-switch">¿Ya tienes perfil? <Link to={`/login?returnTo=${encodeURIComponent(`/register/invitation?token=${invitationToken}${demoMode ? "&demo=1" : ""}`)}${demoMode ? "&demo=1" : ""}`}>Inicia sesión para aceptar la invitación</Link></p>}
         <p className="auth-recovery-link"><a href={USER_MANUAL_URL} target="_blank" rel="noopener noreferrer">Descargar manual de usuario (PDF)</a></p>
+        {mode === "login" && (
+          <a className="auth-home-link" href="https://klimatka.com" target="_top">
+            <House size={16} aria-hidden="true" />
+            Inicio
+          </a>
+        )}
       </section>
     </main>
   );
