@@ -319,9 +319,9 @@ describe("measurement workbook", () => {
       snapshot: { activity: { subcategory: "GENERATIVE", facilityName: "Sede norte" } },
     });
     buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "Enero 2025", period: "2025-01", runs: [fuel, digital] });
-    const [main, , , , fuels, , , , , , , usage] = writtenSheets();
+    const [, main, , , , fuels, , , , , , , usage] = writtenSheets();
 
-    expect(writtenSheets().map(({ sheet }) => sheet)).toEqual(workbookSheets);
+    expect(writtenSheets().map(({ sheet }) => sheet)).toEqual(["Resumen de emisiones", ...workbookSheets]);
     expect(main.data[2][0].value).toContain("Mi empresa  ·  Período: Enero 2025  ·  2 mediciones");
     expect(values(main.data[5]).slice(0, 10)).toEqual([
       "Consumo de combustible", "Diésel", 125.75, "Litros (L)", new Date("2025-01-01T00:00:00.000Z"),
@@ -340,7 +340,7 @@ describe("measurement workbook", () => {
     const water = makeRun({ category: "WATER", activityUnit: "m3", snapshot: { activity: { subcategory: "MUNICIPAL_SUPPLY", reusedM3: 0 } } });
     const waste = makeRun({ category: "WASTE", snapshot: { activity: { wasteHazardous: false } } });
     buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "2025", period: "2025", runs: [water, waste] });
-    const [main, , , , , waterSheet, wasteSheet, , , , , ai] = writtenSheets();
+    const [, main, , , , , waterSheet, wasteSheet, , , , , ai] = writtenSheets();
 
     expect(values(main.data[6]).slice(0, 2)).toEqual(["Residuos generados", "Destino no informado"]);
     expect(waterSheet.data[4][5].value).toBe("Agua reutilizada (m³)");
@@ -359,19 +359,37 @@ describe("measurement workbook", () => {
       makeRun({ reportingPeriod: "2025-04", category: "WASTE", normalizedValue: 0, co2eTotalTonnes: null }),
       makeRun({ reportingPeriod: "2025-04", category: "WASTE", normalizedValue: 200, dataQualityRating: "Insuficiente" }),
       makeRun({ reportingPeriod: "2025-04", category: "AI", co2eTotalTonnes: 40 }),
+      makeRun({ reportingPeriod: "2025-12", category: "FUEL", co2eTotalTonnes: 3 }),
+      makeRun({ reportingPeriod: "2024-12", category: "FUEL", co2eTotalTonnes: 100 }),
     ];
     buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "2025", period: "2025", runs });
-    const [, goals, monthly] = writtenSheets();
+    const [summary, main, goals, monthly] = writtenSheets();
+    expect(summary.sheet).toBe("Resumen de emisiones");
+    expect(main.data.slice(5)).toHaveLength(7);
+    expect(values(summary.data[4])).toEqual(["Período", "Total GEI · factor de red (tCO₂e)", "Electricidad · factor contractual (tCO₂e)"]);
+    expect(summary.data.slice(5, -1)).toHaveLength(13);
+    expect(values(summary.data[5])).toEqual(["Total anual registrado · 2025", 5, 9]);
+    expect(values(summary.data[6])).toEqual(["Enero 2025", 2, 9]);
+    expect(values(summary.data[7])).toEqual(["Febrero 2025", "Sin datos", "Sin datos"]);
+    expect(values(summary.data[9])).toEqual(["Abril 2025", 0, "Sin datos"]);
+    expect(values(summary.data[17])).toEqual(["Diciembre 2025", 3, "Sin datos"]);
     expect(values(monthly.data[5]).slice(0, 7)).toEqual(["Enero", 2, 100, undefined, undefined, 120, 9]);
     expect(values(monthly.data[8]).slice(0, 7)).toEqual(["Abril", 0, undefined, 1500, 0, undefined, undefined]);
-    expect(values(goals.data[5]).slice(2, 8)).toEqual([2, 2, 0, undefined, undefined, 2]);
+    expect(values(goals.data[5]).slice(2, 8)).toEqual([5, 2, 0, undefined, 3, 3]);
     expect(values(goals.data[7]).slice(2, 8)).toEqual([1500, undefined, 1500, undefined, undefined, 1]);
     expect(values(goals.data[8]).slice(2, 8)).toEqual([0, undefined, 0, undefined, undefined, 1]);
   });
 
-  it("shows only the selected month and does not label its data as a full quarter", () => {
-    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "Enero 2025", period: "2025-01", runs: [makeRun()] });
-    const [, goals, monthly] = writtenSheets();
+  it("shows the annual total in a monthly download without adding other months to the detail or monthly KPIs", () => {
+    const runs = [makeRun(), makeRun({ reportingPeriod: "2025-02", co2eTotalTonnes: 3 })];
+    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "Enero 2025", period: "2025-01", runs });
+    const [summary, main, goals, monthly, electricity] = writtenSheets();
+    expect(summary.data.slice(5, -1).map(values)).toEqual([
+      ["Total anual registrado · 2025", 5, "Sin datos"],
+      ["Enero 2025", 2, "Sin datos"],
+    ]);
+    expect(main.data.slice(5)).toHaveLength(1);
+    expect(electricity.data.slice(5)).toHaveLength(1);
     expect(goals.data[4][2].value).toBe("Total del mes");
     expect(values(goals.data[5]).slice(2, 8)).toEqual([2, "—", "—", "—", "—", 1]);
     expect(monthly.data.slice(5).map((row) => row[0].value)).toEqual(["Enero"]);
@@ -383,12 +401,14 @@ describe("measurement workbook", () => {
     const longName = "Un módulo: con nombre largo / con signos []?*";
     const catalog = { ...workbookCatalog, modules: [...workbookCatalog.modules,
       { id: "OTHER", name: "agua", unit: "kg" }, { id: "LONG", name: longName, unit: "kg" }, { id: "LONG_2", name: longName, unit: "kg" },
+      { id: "SUMMARY", name: "Resumen de emisiones", unit: "kg" },
     ] };
     buildMeasurementWorkbook(catalog, { companyName: "Mi empresa", periodLabel: "2025", period: "2025", runs: [custom, historical] });
     const names = writtenSheets().map(({ sheet }) => sheet);
     expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(names.length);
     expect(names.every((name) => name.length <= 31 && !/[\\/:[\]?*]/.test(name))).toBe(true);
     expect(names).toContain("agua (2)");
+    expect(names).toContain("Resumen de emisiones (2)");
     expect(writtenSheets().find(({ sheet }) => sheet === "Distancia recorrida")?.data[5][0].value).toBe("Distancia 2025");
     expect(writtenSheets().find(({ sheet }) => sheet === "Proyectos históricos")?.data[5][0].value).toBe("Proyectos históricos");
   });

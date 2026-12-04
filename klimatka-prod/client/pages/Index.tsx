@@ -829,12 +829,12 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
         const response = await appFetch("/api/environment/runs/export", { cache: "no-store" });
         if (!response.ok) throw new Error("No fue posible preparar la exportación de datos.");
         exportRuns = await response.json() as CalculationResult[];
-        if (kind === "matrix-data") {
-          exportRuns = exportRuns.filter((run) => periodMode === "MENSUAL"
+        const hasMeasurements = kind === "matrix-data"
+          ? exportRuns.some((run) => periodMode === "MENSUAL"
             ? run.reportingPeriod === period
-            : run.reportingPeriod.startsWith(`${period}-`));
-        }
-        if (!exportRuns.length) {
+            : run.reportingPeriod.startsWith(`${period}-`))
+          : exportRuns.length > 0;
+        if (!hasMeasurements) {
           setNotice(kind === "matrix-data"
             ? `No hay mediciones en ${selectedPeriodLabel} para descargar.`
             : "No hay registros ambientales para exportar.");
