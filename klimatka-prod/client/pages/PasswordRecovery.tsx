@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { LoaderCircle } from "lucide-react";
+import { ArrowLeft, LoaderCircle } from "lucide-react";
 import klimatkaLogoWordmark from "../lib/klimatka-logo-wordmark.png";
 import { appFetch, isDemoMode } from "../lib/demo-api";
 import { requireSupabase } from "../lib/supabase";
@@ -88,6 +88,9 @@ export default function PasswordRecovery({ mode }: { mode: RecoveryMode }) {
   return (
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="recovery-title">
+        <Link className="button-secondary view-back" to={demoMode ? "/login?demo=1" : "/login"}>
+          <ArrowLeft size={16} aria-hidden="true" /> Volver a iniciar sesión
+        </Link>
         <div className="auth-brand auth-brand-stacked"><img src={klimatkaLogoWordmark} alt="Klimatka" /><svg className="auth-brand-caption" viewBox="0 0 330 18" role="img" aria-label="Plataforma de inteligencia ambiental"><text x="0" y="13" textLength="330" lengthAdjust="spacing">PLATAFORMA DE INTELIGENCIA AMBIENTAL</text></svg></div>
         <h1 id="recovery-title">{mode === "request" ? "Recupera tu acceso" : "Crea una contraseña nueva"}</h1>
         <p className="auth-subtitle">
@@ -118,7 +121,6 @@ export default function PasswordRecovery({ mode }: { mode: RecoveryMode }) {
         )}
         {complete && mode === "request" && <p className="auth-recovery-note">{demoMode ? "La demostración no envía correos reales; usa el enlace de prueba que aparece aquí." : "Si no recibes el mensaje, revisa la carpeta de correo no deseado."}</p>}
         {demoResetUrl && <p className="auth-recovery-link"><Link to={demoResetUrl}>Abrir la pantalla de cambio de contraseña de prueba</Link></p>}
-        <p className="auth-switch"><Link to={demoMode ? "/login?demo=1" : "/login"}>Volver a iniciar sesión</Link></p>
       </section>
     </main>
   );

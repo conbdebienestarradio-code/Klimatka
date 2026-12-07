@@ -10,9 +10,11 @@ type MeasurementCatalog = {
   materials: CatalogEntry[];
   packaging: CatalogEntry[];
   refrigerants: CatalogEntry[];
-  modules: { id: string; name: string; unit: string }[];
+  modules?: { id: string; name: string; unit: string }[];
 };
-type MatrixData = { companyName: string; periodLabel: string; period: string; runs: CalculationResult[] };
+type MeasurementData = { companyName: string; periodLabel: string; runs: CalculationResult[] };
+type MatrixData = MeasurementData & { period: string };
+type FilteredModuleData = MeasurementData & { moduleLabel: string };
 type Formula = { formula: string };
 type MatrixValue = string | number | Date | Formula | null | undefined;
 type Column = {
@@ -65,6 +67,9 @@ const mainColumns: Column[] = [
 const resultColumns: Column[] = [
   { label: "Emisiones (tCO₂e)", width: 17, ...number }, { label: "Calidad del dato", width: 17 },
   { label: "Estado de las emisiones", width: 29 },
+];
+const traceabilityColumns: Column[] = [
+  { label: "ID del cálculo", width: 27 }, { label: "Alcance", width: 25 }, { label: "Factor aplicado", width: 29 },
 ];
 const baseStyle = { fontFamily: "Calibri", fontSize: 11, alignVertical: "center" } as const;
 const forest = "#183f34";
@@ -138,7 +143,7 @@ function getCatalog(catalog: MeasurementCatalog | null): Partial<Record<Activity
     MATERIAL: catalog?.materials,
     PACKAGING: catalog?.packaging,
     REFRIGERANT: catalog?.refrigerants,
-    CUSTOM: catalog?.modules.map(({ id, name, unit }) => ({ code: id, name, unit })),
+    CUSTOM: catalog?.modules?.map(({ id, name, unit }) => ({ code: id, name, unit })),
   };
 }
 
@@ -237,6 +242,7 @@ function moduleSheetName(name: string, usedNames: Set<string>) {
   return candidate;
 }
 
+const emissionsSheetName = "Resumen de emisiones";
 const monthlySheetName = "Serie mensual";
 const goalsSheetName = "Indicadores y metas";
 const months = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -252,22 +258,24 @@ function footprint(run: CalculationResult) {
   return run.digitalUsage || run.category === "AI" || run.category === "INTERNET" ? null : run.co2eTotalTonnes;
 }
 
+const inventoryEmissions = { label: "Huella de carbono · factor de red", unit: "tCO₂e", width: 24, value: (run: CalculationResult) => isContractual(run) ? null : footprint(run) };
+const contractualEmissions = { label: "Emisiones eléctricas · factor contractual", unit: "tCO₂e", width: 26, value: (run: CalculationResult) => isContractual(run) ? footprint(run) : null };
 const trackedIndicators = [
-  { label: "Huella de carbono · factor de red", unit: "tCO₂e", width: 24, value: (run: CalculationResult) => isContractual(run) ? null : footprint(run) },
+  inventoryEmissions,
   { label: "Electricidad · factor de red", unit: "kWh", width: 22, value: (run: CalculationResult) => run.category === "ELECTRICITY" && !isContractual(run) ? run.normalizedValue : null },
   { label: "Consumo de agua", unit: "L", width: 19, value: (run: CalculationResult) => run.category === "WATER" ? run.normalizedValue * 1_000 : null },
   { label: "Residuos generados", unit: "kg", width: 20, value: (run: CalculationResult) => run.category === "WASTE" ? run.normalizedValue : null },
   { label: "Electricidad · factor contractual", unit: "kWh", width: 24, value: (run: CalculationResult) => isContractual(run) ? run.normalizedValue : null },
-  { label: "Emisiones eléctricas · factor contractual", unit: "tCO₂e", width: 26, value: (run: CalculationResult) => isContractual(run) ? footprint(run) : null },
+  contractualEmissions,
 ];
 
 function sumRecorded(values: (number | null)[]) {
   return values.reduce<number | null>((total, value) => value == null ? total : (total ?? 0) + value, null);
 }
 
-function trackingSheets(exportData?: MatrixData) {
+function monthlyIndicators(runs: CalculationResult[]) {
   const monthly = months.map(() => trackedIndicators.map((): number | null => null));
-  for (const run of exportData?.runs ?? []) {
+  for (const run of runs) {
     if (run.dataQualityRating === "Insuficiente") continue;
     const month = Number(run.reportingPeriod.slice(5, 7)) - 1;
     trackedIndicators.forEach(({ value }, index) => {
@@ -275,7 +283,34 @@ function trackingSheets(exportData?: MatrixData) {
       if (measured !== null && Number.isFinite(measured)) monthly[month][index] = (monthly[month][index] ?? 0) + measured;
     });
   }
-  const selectedMonth = exportData?.period.length === 7 ? Number(exportData.period.slice(5, 7)) - 1 : undefined;
+  return monthly;
+}
+
+function emissionsSummary(exportData: MatrixData, monthly: ReturnType<typeof monthlyIndicators>, selectedMonth: number | undefined) {
+  const year = exportData.period.slice(0, 4);
+  const indexes = [trackedIndicators.indexOf(inventoryEmissions), trackedIndicators.indexOf(contractualEmissions)];
+  const annual = indexes.map((index) => sumRecorded(monthly.map((values) => values[index])) ?? "Sin datos");
+  const rows = months.flatMap((month, index): MatrixValue[][] =>
+    selectedMonth === undefined || selectedMonth === index
+      ? [[`${month} ${year}`, ...indexes.map((column) => monthly[index][column] ?? "Sin datos")]]
+      : [],
+  );
+  const summary = tableSheet(emissionsSheetName, "Emisiones GEI por año y por mes",
+    `${exportData.companyName} · ${exportData.periodLabel} · El total anual suma los meses registrados de ${year}, sin proyectar los meses faltantes.`,
+    [{ label: "Período", width: 32 }, { label: "Total GEI · factor de red (tCO₂e)", width: 36, ...number },
+      { label: "Electricidad · factor contractual (tCO₂e)", width: 40, ...number }],
+    [[`Total anual registrado · ${year}`, ...annual], ...rows],
+    [{ label: "PERÍODO", size: 1, color: evergreen }, { label: "EMISIONES EN TONELADAS DE CO₂ EQUIVALENTE", size: 2, color: slate }], false,
+  );
+  summary.data[5] = summary.data[5].map((cell) => cell && ({ ...cell, fontWeight: "bold", backgroundColor: "#dceee2" }));
+  summary.data.push(band("El factor contractual se muestra aparte para no contar dos veces la electricidad. Se excluye el uso digital y los registros de calidad insuficiente.", 3,
+    { height: 32, backgroundColor: "#e9f3ec", textColor: forest, wrap: true }));
+  return summary;
+}
+
+function trackingSheets(yearMonths: ReturnType<typeof monthlyIndicators>, selectedMonth: number | undefined, exportData?: MatrixData) {
+  const monthly = yearMonths.map((values, index) => selectedMonth === undefined || selectedMonth === index
+    ? values : trackedIndicators.map(() => null));
   const monthlyRows = months.flatMap((month, index): MatrixValue[][] => {
     if (selectedMonth !== undefined && selectedMonth !== index) return [];
     return [[month, ...monthly[index]]];
@@ -331,6 +366,7 @@ function guideSheet(isTemplate: boolean) {
       ? ["Elige dónde registrar la medición", "Usa la pestaña de tu módulo si necesitas sus campos específicos, o Consolidado si solo necesitas campos comunes. No anotes el mismo dato dos veces: las hojas no se sincronizan."]
       : ["Consulta el consolidado o el detalle", "Consolidado reúne las mediciones de todos los módulos para la empresa y el período elegidos. Las pestañas por módulo muestran las mismas mediciones con sus campos específicos."],
     ...(isTemplate ? [["Registra una medición por fila", "Completa las celdas amarillas y duplica la fila si necesitas otro mes o sede. Verifica las unidades sugeridas con tu documento. Un guion indica que el campo no aplica."]] : []),
+    ...(!isTemplate ? [["Consulta el resumen de emisiones", "La primera pestaña muestra el total registrado del año y el desglose del período exportado. El total anual incluye todos los meses registrados del año, incluso en una descarga mensual."]] : []),
     ["Lee el seguimiento mensual y trimestral", "Indicadores y metas consolida Serie mensual. En una descarga mensual no se muestran totales trimestrales. Los totales de un año parcial solo suman los meses con datos, no los proyectan."],
     ["Define una meta verificable", "Usa una línea base de la misma unidad, cobertura y período equivalente. Escribe la meta con el signo % (por ejemplo, 5%). Añade acciones, responsables, fuentes y supuestos; no se fijan metas automáticamente."],
     ["Documenta agua y residuos", "Distingue el punto de uso del agua o el tipo de residuo de su fuente o destino. El promedio diario divide la cantidad del registro entre los días cubiertos que indiques; no asume días laborables."],
@@ -350,10 +386,15 @@ function guideSheet(isTemplate: boolean) {
   return { sheet: "Guía de uso", data, columns: Array.from({ length: 4 }, () => ({ width: 27 })), showGridLines: false };
 }
 
-export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exportData?: MatrixData) {
+export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exportData?: MatrixData | FilteredModuleData) {
   const options = getCatalog(catalog);
   const isTemplate = exportData === undefined;
-  const records = (exportData?.runs ?? []).map((run) => {
+  const matrix = exportData && "period" in exportData ? exportData : undefined;
+  const filteredModule = exportData && "moduleLabel" in exportData ? exportData : undefined;
+  const selectedMonth = matrix?.period.length === 7 ? Number(matrix.period.slice(5, 7)) - 1 : undefined;
+  const annualRuns = matrix?.runs.filter((run) => run.reportingPeriod.startsWith(`${matrix.period.slice(0, 4)}-`)) ?? [];
+  const periodRuns = filteredModule?.runs ?? (selectedMonth === undefined ? annualRuns : annualRuns.filter((run) => run.reportingPeriod === matrix?.period));
+  const records = periodRuns.map((run) => {
     const activity = run.snapshot.activity as Partial<EnvironmentalInput> | undefined;
     const [year, month] = run.reportingPeriod.split("-").map(Number);
     const detail = detailLabel(run, activity?.subcategory, options);
@@ -368,7 +409,7 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
   const standard = activityCategories.filter((category) => category !== "CUSTOM");
   const counts = (count: number) => `${count} ${count === 1 ? "medición" : "mediciones"}`;
   const exportLabel = exportData && `${exportData.companyName}  ·  Período: ${exportData.periodLabel}`;
-  const main = tableSheet("Consolidado", isTemplate ? "Plantilla de mediciones ambientales" : "Matriz de mediciones ambientales",
+  const main = filteredModule ? [] : [tableSheet("Consolidado", isTemplate ? "Plantilla de mediciones ambientales" : "Matriz de mediciones ambientales",
     exportData ? `${exportLabel}  ·  ${counts(records.length)}` : "Completa las celdas amarillas aquí o en la hoja de tu módulo. No registres la misma medición dos veces.",
     isTemplate ? mainColumns : [...mainColumns, ...resultColumns],
     isTemplate ? [...standard, "CUSTOM" as const].flatMap((category) =>
@@ -376,14 +417,16 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
     ) : records.map(({ row }) => row),
     isTemplate ? [{ label: "QUÉ MEDIR", size: 2, color: evergreen }, { label: "CANTIDAD Y RESPALDO DE LA MEDICIÓN", size: 7, color: entry }]
       : [{ label: "INDICADOR Y MEDICIÓN REGISTRADA", size: 9, color: evergreen }, { label: "RESULTADOS DE KLIMATKA", size: 3, color: slate }], isTemplate,
-  );
+  )];
 
   const usedNames = new Set(["consolidado", "guía de uso", "history", goalsSheetName.toLowerCase(), monthlySheetName.toLowerCase(),
+    ...(exportData ? [emissionsSheetName.toLowerCase()] : []),
     ...standard.map((category) => indicators[category].sheet.toLowerCase())]);
   const configuredModules = options.CUSTOM ?? [];
   const registered = new Map(configuredModules.map((option) => [`id:${option.code}`, option]));
   const customKey = (record: typeof records[number]) => {
-    const code = record.activity?.subcategory ?? configuredModules.find(({ name }) => name === record.detail)?.code;
+    const module = record.run.snapshot.measurementModule as { moduleId?: string } | undefined;
+    const code = module?.moduleId ?? record.activity?.subcategory ?? configuredModules.find(({ name }) => name === record.detail)?.code;
     return code ? `id:${code}` : `name:${record.detail}`;
   };
   records.filter(({ run }) => run.category === "CUSTOM").forEach((record) => {
@@ -397,7 +440,7 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
       title: option.name, options: [option], records: records.filter((record) => record.run.category === "CUSTOM" && customKey(record) === key) })),
   ];
 
-  const sheets = modules.map(({ category, sheet, title, options, records }) => {
+  const sheets = (filteredModule ? modules.filter(({ records }) => records.length > 0) : modules).map(({ category, sheet, title, options, records }) => {
     const fields = moduleFields[category] ?? [];
     const extraRows = records.map(({ activity, run }) => fields.map(({ read }) => read(activity, run.digitalUsage)));
     const displayed = fields.map((_, index) => index).filter((index) => isTemplate || !records.length ||
@@ -410,22 +453,23 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
       { label: "Días cubiertos", width: 16, ...integer, editable: true }, { label: "Promedio diario (unidad/día)", width: 22, ...number },
       { label: "Meta de ahorro (%)", width: 18, ...percent, editable: true }, { label: "Acción de mejora", width: 34, editable: true },
     ] : [];
-    const columns = [...moduleColumns, ...displayed.map((index) => fields[index]), ...evidenceColumns, ...(isTemplate ? [] : resultColumns), ...trackingColumns];
+    const columns = [...moduleColumns, ...displayed.map((index) => fields[index]), ...evidenceColumns, ...(isTemplate ? [] : resultColumns), ...(filteredModule ? traceabilityColumns : []), ...trackingColumns];
     const rows = isTemplate
       ? options.map((option) => [
         ...templateRow(category, option).slice(1), undefined, undefined,
         ...displayed.map((index) => fields[index].subcategory && fields[index].subcategory !== option?.code ? "—" : undefined),
       ])
-      : records.map(({ row, activity }, rowIndex) => [
+      : records.map(({ row, activity, run }, rowIndex) => [
         ...row.slice(1, 6), ...displayed.map((index) => {
           const field = fields[index];
           return field.subcategory && field.subcategory !== activity?.subcategory ? "—" : extraRows[rowIndex][index] ?? "No informado";
-        }), ...row.slice(6),
+        }), ...row.slice(6), ...(filteredModule ? [run.calculationId, run.scope, run.factorUsed] : []),
       ]);
     const groups = [{ label: "MEDICIÓN", size: moduleColumns.length, color: isTemplate ? entry : evergreen }];
     if (displayed.length) groups.push({ label: "CAMPOS DEL MÓDULO", size: displayed.length, color: isTemplate ? entry : evergreen });
     groups.push({ label: "RESPALDO DE LA MEDICIÓN", size: evidenceColumns.length, color: isTemplate ? entry : evergreen });
     if (!isTemplate) groups.push({ label: "RESULTADOS DE KLIMATKA", size: resultColumns.length, color: slate });
+    if (filteredModule) groups.push({ label: "TRAZABILIDAD", size: traceabilityColumns.length, color: slate });
     if (tracking) groups.push({ label: "SEGUIMIENTO OPERATIVO", size: 3, color: entry }, { label: "PROMEDIO DIARIO", size: 1, color: slate }, { label: "MEJORA Y AHORRO", size: 2, color: entry });
     const rowsWithTracking = tracking ? rows.map((row, index) => {
       const excelRow = index + 6;
@@ -434,14 +478,18 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
       return [...row, ...Array<undefined>(columns.length - trackingColumns.length - row.length + 3).fill(undefined),
         { formula: `=IF(AND(ISNUMBER(${quantity}),ISNUMBER(${days}),${days}>0),${quantity}/${days},"")` }];
     }) : rows;
-    const subtitle = exportData ? `${exportLabel}  ·  ${counts(records.length)}` : tracking
+    const subtitle = filteredModule ? `${exportLabel}  ·  Filtro: ${filteredModule.moduleLabel}  ·  ${counts(records.length)}`
+      : exportData ? `${exportLabel}  ·  ${counts(records.length)}` : tracking
       ? `Ejemplos de ${tracking.field.toLowerCase()}: ${tracking.examples.join(", ")}. Completa solo los datos que apliquen.`
       : "Completa las celdas amarillas. Usa la unidad indicada en tu respaldo y completa solo los campos que correspondan.";
     return tableSheet(sheet, title, subtitle, columns, rowsWithTracking, groups, isTemplate);
   });
 
   const content = Uint8Array.from(atob(klimaWordmark.slice(klimaWordmark.indexOf(",") + 1)), (character) => character.charCodeAt(0)).buffer;
-  return writeXlsxFile([main, ...trackingSheets(exportData), ...sheets, guideSheet(isTemplate)].map((sheet) => ({
+  const yearMonths = monthlyIndicators(annualRuns);
+  const summary = matrix ? [emissionsSummary(matrix, yearMonths, selectedMonth)] : [];
+  const workbook = filteredModule ? sheets : [...summary, ...main, ...trackingSheets(yearMonths, selectedMonth, matrix), ...sheets, guideSheet(isTemplate)];
+  return writeXlsxFile(workbook.map((sheet) => ({
     ...sheet,
     images: [{ content, contentType: "image/png", anchor: { row: 1, column: 1 }, width: 135, height: 26, dpi: 96, offsetX: 10, offsetY: 9, title: "Klimatka", description: "Logo de Klimatka" }],
   })));

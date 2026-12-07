@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Building2, ChevronRight, Leaf, LoaderCircle, Plus, Users } from "lucide-react";
+import { ArrowLeft, Building2, ChevronRight, Leaf, LoaderCircle, Plus, Users } from "lucide-react";
 import type { AuthIdentity } from "@shared/auth";
 import { appFetch, appLogout, setActiveCompanyId } from "../lib/demo-api";
 
@@ -54,6 +54,11 @@ export default function CompanyManager({ identity, onIdentityChange, onContinue 
   return (
     <main className="auth-page company-manager-page">
       <section className="auth-card company-manager-card" aria-labelledby="company-manager-title">
+        {identity.company && (
+          <button type="button" className="button-secondary view-back" disabled={saving || activeCompanyId !== ""} onClick={onContinue} autoFocus>
+            <ArrowLeft size={16} aria-hidden="true" /> Volver al espacio de trabajo
+          </button>
+        )}
         <div className="auth-brand"><span><Leaf size={22} /></span><b>Klimatka</b></div>
         <h1 id="company-manager-title">Tus empresas</h1>
         <p className="auth-subtitle">Hola, {identity.firstName}. Administra tus espacios de análisis desde un solo perfil.</p>

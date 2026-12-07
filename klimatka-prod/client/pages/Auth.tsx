@@ -1,4 +1,4 @@
-import { BarChart3, Eye, EyeOff, FileText, Leaf, LoaderCircle } from "lucide-react";
+import { ArrowLeft, BarChart3, Eye, EyeOff, FileText, House, Leaf, LoaderCircle } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CompanyInvitation } from "@shared/auth";
@@ -199,6 +199,11 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
         </section>
       )}
       <section className="auth-card" aria-labelledby="auth-title">
+        {mode === "register" && (
+          <Link className="button-secondary view-back" to={demoMode ? "/login?demo=1" : "/login"}>
+            <ArrowLeft size={16} aria-hidden="true" /> Volver a iniciar sesión
+          </Link>
+        )}
         <div className="auth-brand auth-brand-stacked"><img src={klimatkaLogoWordmark} alt="Klimatka" /><svg className="auth-brand-caption" viewBox="0 0 330 18" role="img" aria-label="Plataforma de inteligencia ambiental"><text x="0" y="13" textLength="330" lengthAdjust="spacing">PLATAFORMA DE INTELIGENCIA AMBIENTAL</text></svg></div>
         <h1 id="auth-title">{title}</h1>
         <p className="auth-subtitle">
@@ -230,15 +235,20 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
             {submitting ? "Procesando…" : mode === "login" ? "Iniciar sesión" : mode === "invitation" ? "Crear perfil y unirme" : "Crear mi perfil"}
           </button>
         </form>
-        {mode !== "invitation" && (
+        {mode === "login" && (
           <p className="auth-switch">
-            {mode === "login" ? "¿Aún no tienes perfil? " : "¿Ya tienes un perfil? "}
-            <Link to={mode === "login" ? demoMode ? "/register?demo=1" : "/register" : demoMode ? "/login?demo=1" : "/login"}>{mode === "login" ? "Crear mi perfil" : "Inicia sesión aquí"}</Link>
+            ¿Aún no tienes perfil? <Link to={demoMode ? "/register?demo=1" : "/register"}>Crear mi perfil</Link>
           </p>
         )}
         {mode === "login" && <p className="auth-recovery-link"><Link to={demoMode ? "/recover?demo=1" : "/recover"}>¿Olvidaste tu contraseña?</Link></p>}
         {mode === "invitation" && <p className="auth-switch">¿Ya tienes perfil? <Link to={`/login?returnTo=${encodeURIComponent(`/register/invitation?token=${invitationToken}${demoMode ? "&demo=1" : ""}`)}${demoMode ? "&demo=1" : ""}`}>Inicia sesión para aceptar la invitación</Link></p>}
         <p className="auth-recovery-link"><a href={USER_MANUAL_URL} target="_blank" rel="noopener noreferrer">Descargar manual de usuario (PDF)</a></p>
+        {mode === "login" && (
+          <a className="auth-home-link" href="https://klimatka.com" target="_top">
+            <House size={16} aria-hidden="true" />
+            Inicio
+          </a>
+        )}
       </section>
     </main>
   );
