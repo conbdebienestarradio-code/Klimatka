@@ -895,6 +895,38 @@
 .platform-back { display: block; width: fit-content; margin: 0 auto; padding: 10px 13px; text-decoration: none; }
 @media (max-width: 820px) { .platform-admin-page { padding: 20px 14px; } .platform-admin-grid { grid-template-columns: minmax(0,1fr); } .platform-admin-header { align-items: flex-start; } }
 @media (max-width: 540px) { .auth-page { align-items: start; padding: 14px 10px; } .auth-card { padding: 25px 19px 21px; border-radius: 14px; } .auth-field-row { grid-template-columns: minmax(0,1fr); gap: 11px; } .platform-admin-header { flex-direction: column; } .platform-admin-header h1 { font-size: 29px; } .platform-admin-count { align-self: flex-start; } .company-manager-item { gap: 7px; padding: 8px; } .company-manager-count { display: none; } }
+.company-modules-panel { min-width: 0; margin-bottom: 15px; padding: clamp(13px, 2vw, 19px); }
+.company-modules-section-heading, .company-modules-card-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.company-modules-section-heading { margin-bottom: 12px; }
+.company-modules-section-heading h2, .company-modules-card h3 { margin: 0; color: #284638; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.company-modules-section-heading p, .company-modules-card p, .company-modules-empty { margin: 4px 0 0; color: #52665a; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.company-modules-warning { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 9px 11px; border: 1px solid #ebe3cf; border-radius: 8px; background: #fbf8ef; color: #665536; font-size: 12px; line-height: 1.5; }
+.company-modules-warning svg { flex: 0 0 16px; margin-top: 1px; }
+.company-module-confirm { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 6px; background: #f4f8f0; color: #52665a; font-size: 11px; }
+.company-module-confirm input { flex: 0 0 auto; margin-top: 2px; accent-color: #2d7459; }
+.company-modules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.company-modules-card { min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid #e5ece4; border-radius: 9px; background: #fafcf9; }
+.company-modules-card h3 { font-size: 14px; }
+.company-modules-card p { margin: 0; }
+.company-modules-badge { display: inline-block; padding: 3px 8px; border-radius: 12px; color: #4a6152; background: #eaf0eb; font-size: 10px; font-weight: 700; }
+.company-modules-badge-factor { color: #325c44; background: #e3f0df; }
+.company-modules-factor { display: grid; gap: 3px; padding: 8px; border-radius: 6px; background: #edf3eb; }
+.company-modules-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; padding-top: 5px; }
+.company-modules-view button, .company-modules-dialog button { min-height: 36px; }
+.company-modules-dialog { position: fixed; z-index: 81; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(600px, calc(100% - 24px)); max-height: 90vh; max-height: 90dvh; overflow: auto; border: 1px solid #e5ece4; border-radius: 14px; background: #fff; box-shadow: 0 28px 80px rgba(14,37,25,.25); }
+.company-modules-dialog .modal-header p, .company-modules-dialog .form-error { color: #52665a; font-size: 12px; }
+.company-modules-dialog .form-error { color: #864640; overflow-wrap: anywhere; }
+.company-modules-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.company-modules-emission { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e5ece4; }
+.company-modules-hint, .company-modules-dialog .auth-field small { color: #52665a; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.company-modules-hint { margin: 10px 0 0; }
+.company-modules-dialog button:disabled { opacity: .6; cursor: not-allowed; }
+@media (max-width: 540px) {
+  .company-modules-dialog .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .company-modules-dialog .auth-field > :is(input, textarea, select) { min-width: 0; font-size: 16px; }
+  .company-modules-dialog .form-submit-row { flex-wrap: wrap; }
+}
+
 @media print {
   .sidebar, .topbar, .heading-actions, .nav-item, .button-primary, .button-secondary, .footer-note { display: none !important; }
   .main-shell { margin: 0; }

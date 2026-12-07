@@ -1,4 +1,5 @@
-import type { AuthCompany, AuthIdentity } from "@shared/auth";
+import type { AuthCompany, AuthIdentity, MeasurementModule } from "@shared/auth";
+import { applicableCompanyFactor, companyModuleActivityError, companyModuleFromDraft, companyModulePrefix, companyModuleSchema } from "@shared/company-modules";
 import type {
   ActivityCategory,
   CalculationResult,
@@ -46,6 +47,7 @@ type DemoStore = {
   identity: AuthIdentity;
   runs: CalculationResult[];
   volunteering: (VolunteeringRecord & { companyId: string })[];
+  companyModules: Record<string, MeasurementModule[]>;
   history: Record<string, DemoHistoryEntry[]>;
   headcounts: FacilityHeadcount[];
   invitations: DemoInvitation[];
@@ -125,6 +127,7 @@ function initialStore(): DemoStore {
     identity: { ...demoIdentity, companies: demoIdentity.company ? [demoIdentity.company] : [] },
     runs: demoRuns,
     volunteering: [],
+    companyModules: {},
     history: {},
     headcounts: getDemoHeadcounts(String(currentYear)),
     invitations: [],
@@ -143,7 +146,7 @@ function readStore(): DemoStore {
         const members = Array.isArray(parsed.members) ? parsed.members : [{ id: parsed.identity.id, email: parsed.identity.email, firstName: parsed.identity.firstName, lastName: parsed.identity.lastName, jobTitle: parsed.identity.jobTitle, role: parsed.identity.role === "member" ? "member" as const : "admin" as const, companyId: company.id, joinedAt: new Date().toISOString() }];
         const invitations = parsed.invitations.map((invitation) => ({ ...invitation, company: invitation.company ?? company }));
         const passwordResets = Array.isArray(parsed.passwordResets) ? parsed.passwordResets : [];
-        return { ...parsed, members, invitations, passwordResets, volunteering: parsed.volunteering ?? [] };
+        return { ...parsed, members, invitations, passwordResets, volunteering: parsed.volunteering ?? [], companyModules: parsed.companyModules ?? {} };
       }
     }
   } catch {
@@ -278,11 +281,12 @@ function getDemoScope(category: ActivityCategory) {
   return "Scope 3";
 }
 
-function makeCalculation(input: EnvironmentalInput, calculationId?: string, revision = 1, createdByUserId = input.createdByUserId ?? demoIdentity.id, createdByRole: "admin" | "member" = "admin"): CalculationResult {
-  const normalizedValue = normalizedActivityValue(input);
-  const factorValue = getDemoFactor(input);
+function makeCalculation(input: EnvironmentalInput, calculationId?: string, revision = 1, createdByUserId = input.createdByUserId ?? demoIdentity.id, createdByRole: "admin" | "member" = "admin", module?: MeasurementModule): CalculationResult {
+  const normalizedValue = module ? input.activityValue : normalizedActivityValue(input);
+  const companyFactor = applicableCompanyFactor(module, input.reportingPeriod);
+  const factorValue = module ? (companyFactor?.factorValue ?? null) : getDemoFactor(input);
   const digital = input.category === "AI" || input.category === "INTERNET";
-  const emissionsApplicable = !digital && !(input.category === "AIR" && !["CO2", "CH4", "N2O"].includes(input.subcategory));
+  const emissionsApplicable = factorValue !== null && !digital && !(input.category === "AIR" && !["CO2", "CH4", "N2O"].includes(input.subcategory));
   const co2eTotalTonnes = emissionsApplicable ? normalizedValue * factorValue / 1_000 : null;
   const score = Object.values(input.quality).reduce((total, value) => total + value, 0);
   const digitalUsage = input.category === "AI"
@@ -298,7 +302,8 @@ function makeCalculation(input: EnvironmentalInput, calculationId?: string, revi
   const activityUnit = input.category === "ELECTRICITY" && ["MWh", "Wh", "GJ", "MJ"].includes(input.activityUnit) ? "kWh" : input.category === "WASTE" || input.category === "MATERIAL" || input.category === "REFRIGERANT" || input.category === "AIR" ? "kg" : input.activityUnit;
   const snapshot: Record<string, unknown> = {
     activity: { ...input },
-    factorSourceReference: input.category === "ELECTRICITY" ? "Biblioteca demostrativa · factor de red" : "Biblioteca demostrativa · factor de ejemplo",
+    factorSourceReference: module ? (companyFactor?.sourceReference ?? input.sourceReference) : input.category === "ELECTRICITY" ? "Biblioteca demostrativa · factor de red" : "Biblioteca demostrativa · factor de ejemplo",
+    ...(module ? { measurementModule: { ...module.currentVersion, moduleId: module.id, inputUnit: module.unit, templateId: module.companyTemplateId } } : {}),
     engineVersion: "1.0.0-demo",
     methodology: "Simulación local · datos ficticios",
     recommendations,
@@ -309,20 +314,20 @@ function makeCalculation(input: EnvironmentalInput, calculationId?: string, revi
     createdByUserId,
     createdByRole,
     category: input.category,
-    scope: getDemoScope(input.category),
+    scope: module ? (companyFactor ? `Scope ${companyFactor.emissionScope} · ${module.name}` : `Indicador ambiental · ${module.name}`) : getDemoScope(input.category),
     activityValue: input.activityValue,
     activityUnit: input.activityUnit,
     normalizedValue,
     normalizedUnit: activityUnit,
     geography: input.geography,
     reportingPeriod: input.reportingPeriod,
-    metricValue: co2eTotalTonnes === null ? normalizedValue : co2eTotalTonnes * 1_000,
-    metricUnit: co2eTotalTonnes === null ? activityUnit : "kgCO₂e",
+    metricValue: module || co2eTotalTonnes === null ? normalizedValue : co2eTotalTonnes * 1_000,
+    metricUnit: module || co2eTotalTonnes === null ? activityUnit : "kgCO₂e",
     co2eTotalTonnes,
-    factorUsed: input.category === "ELECTRICITY" && input.subcategory === "LOCATION_BASED" ? "GRID_VE_2024" : input.subcategory,
+    factorUsed: module ? (companyFactor ? `Módulo ${module.id} v${companyFactor.version}` : "Sin factor de GEI aplicado") : input.category === "ELECTRICITY" && input.subcategory === "LOCATION_BASED" ? "GRID_VE_2024" : input.subcategory,
     factorValue: emissionsApplicable ? factorValue : null,
-    factorUnit: emissionsApplicable ? "kgCO₂e/unidad" : "No aplica",
-    factorStatus: fallbackApplied ? "PENDIENTE_VALIDACION_OFICIAL" : digital ? "INFORMATIVO" : "VIGENTE",
+    factorUnit: companyFactor?.factorUnit ?? (emissionsApplicable ? "kgCO₂e/unidad" : "No aplica"),
+    factorStatus: module ? (companyFactor ? "FACTOR_EMPRESA" : "NO_APLICA") : fallbackApplied ? "PENDIENTE_VALIDACION_OFICIAL" : digital ? "INFORMATIVO" : "VIGENTE",
     sourceReference: input.sourceReference,
     fallbackApplied,
     uncertaintyPct: 8,
@@ -365,6 +370,21 @@ function updateHeadcount(store: DemoStore, input: EnvironmentalInput) {
   const facilityId = input.facilityId || facilityIdForName(input.facilityName);
   const next: FacilityHeadcount = { facilityId, facilityName: input.facilityName, reportingPeriod: input.reportingPeriod, employeeCount: input.employeeCount };
   store.headcounts = [next, ...store.headcounts.filter((item) => item.facilityId !== facilityId || item.reportingPeriod !== input.reportingPeriod)];
+}
+
+function isCompanyModuleInput(input?: EnvironmentalInput) {
+  return input?.category === "CUSTOM" && input.subcategory.startsWith(companyModulePrefix);
+}
+
+function duplicatesCompanyEmissions(run: CalculationResult, runs: CalculationResult[]) {
+  const input = run.snapshot.activity as EnvironmentalInput;
+  return run.co2eTotalTonnes !== null && runs.some((prior) => {
+    const activity = prior.snapshot.activity as EnvironmentalInput | undefined;
+    return prior.calculationId !== run.calculationId && prior.co2eTotalTonnes !== null
+      && activity?.facilityId === input.facilityId && prior.reportingPeriod === run.reportingPeriod
+      && prior.sourceReference.trim().toLowerCase() === run.sourceReference.trim().toLowerCase()
+      && (isCompanyModuleInput(input) || isCompanyModuleInput(activity));
+  });
 }
 
 export async function demoApiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -495,13 +515,35 @@ export async function demoApiFetch(input: RequestInfo | URL, init?: RequestInit)
   }
 
   if (path.startsWith("/api/environment/") && store.identity.role === "member" && !store.members.some((member) => member.id === store.identity.id && member.companyId === store.identity.company?.id)) return jsonResponse({ message: "El acceso a esta empresa fue revocado." }, 409);
-  if (path === "/api/environment/overview" && method === "GET") return jsonResponse(getOverview(store.runs));
-  if (["/api/environment/library", "/api/environment/options"].includes(path) && method === "GET") return jsonResponse(demoLibrary);
-  if (path === "/api/environment/runs/export" && method === "GET") return jsonResponse(store.runs);
+  const companyId = store.authenticated ? store.identity.company?.id : undefined;
+  const companyModules = companyId ? store.companyModules[companyId] ?? [] : [];
+  const visibleRuns = () => store.runs.filter((run) => {
+    const activity = run.snapshot.activity as EnvironmentalInput | undefined;
+    return !isCompanyModuleInput(activity) || activity?.tenantId === companyId;
+  });
+  if (path === "/api/environment/company-modules") {
+    if (!store.authenticated) return jsonResponse({ message: "Inicia sesión para continuar." }, 401);
+    if (!companyId) return jsonResponse({ message: "Selecciona una empresa para continuar." }, 409);
+    if (method === "GET") return jsonResponse(companyModules);
+    if (method === "POST") {
+      if (store.identity.role !== "admin") return jsonResponse({ message: "Esta acción requiere permisos de administrador de la empresa." }, 403);
+      const parsed = companyModuleSchema.safeParse(parseBody(init));
+      if (!parsed.success) return jsonResponse({ message: "Revisa los datos del módulo de medición." }, 400);
+      if (companyModules.some(({ name }) => name.toLowerCase() === parsed.data.name.toLowerCase())) return jsonResponse({ message: "Ya existe un módulo con ese nombre." }, 409);
+      const module = companyModuleFromDraft(parsed.data, `${companyModulePrefix}${crypto.randomUUID()}`, new Date().toISOString());
+      store.companyModules[companyId] = [...companyModules, module];
+      writeStore(store);
+      return jsonResponse(module, 201);
+    }
+  }
+  if (path === "/api/environment/overview" && method === "GET") return jsonResponse(getOverview(visibleRuns()));
+  if (path === "/api/environment/library" && method === "GET") return jsonResponse(demoLibrary);
+  if (path === "/api/environment/options" && method === "GET") return jsonResponse({ ...demoLibrary, modules: [...demoLibrary.modules, ...companyModules] });
+  if (path === "/api/environment/runs/export" && method === "GET") return jsonResponse(visibleRuns());
   if (path === "/api/environment/runs" && method === "GET") {
     const year = url.searchParams.get("year");
     const month = url.searchParams.get("month");
-    return jsonResponse(store.runs.filter((run) => (!year || run.reportingPeriod.startsWith(`${year}-`)) && (!month || run.reportingPeriod.endsWith(`-${month}`))));
+    return jsonResponse(visibleRuns().filter((run) => (!year || run.reportingPeriod.startsWith(`${year}-`)) && (!month || run.reportingPeriod.endsWith(`-${month}`))));
   }
   if (path === "/api/environment/headcounts/current" && method === "GET") {
     const facilityId = url.searchParams.get("facilityId");
@@ -516,25 +558,49 @@ export async function demoApiFetch(input: RequestInfo | URL, init?: RequestInit)
   }
   if (path === "/api/environment/calculate" && method === "POST") {
     const input = parseBody(init) as unknown as EnvironmentalInput;
-    const run = makeCalculation(input, undefined, 1, store.identity.id, store.identity.role === "member" ? "member" : "admin");
+    const module = isCompanyModuleInput(input) ? companyModules.find(({ id }) => id === input.subcategory) : undefined;
+    if (isCompanyModuleInput(input)) {
+      if (!store.authenticated || !companyId) return jsonResponse({ message: "Inicia sesión y selecciona una empresa." }, 401);
+      const error = companyModuleActivityError(input, module);
+      if (error) return jsonResponse({ message: error }, 400);
+      input.tenantId = companyId;
+    }
+    const run = makeCalculation(input, undefined, 1, store.identity.id, store.identity.role === "member" ? "member" : "admin", module);
+    if (duplicatesCompanyEmissions(run, visibleRuns())) return jsonResponse({ message: "Esta fuente ya fue contabilizada para la instalación y el período." }, 409);
     store.runs = [run, ...store.runs];
     updateHeadcount(store, input);
     writeStore(store);
     return jsonResponse(run);
   }
   const historyMatch = path.match(/^\/api\/environment\/runs\/([^/]+)\/history$/);
-  if (historyMatch && method === "GET") return jsonResponse(store.history[decodeURIComponent(historyMatch[1])] ?? []);
+  if (historyMatch && method === "GET") {
+    const id = decodeURIComponent(historyMatch[1]);
+    const history = store.history[id] ?? [];
+    return jsonResponse(history.filter(({ previousRecord }) => {
+      const activity = previousRecord.snapshot.activity as EnvironmentalInput | undefined;
+      return !isCompanyModuleInput(activity) || activity?.tenantId === companyId;
+    }));
+  }
   const runMatch = path.match(/^\/api\/environment\/runs\/([^/]+)$/);
   if (runMatch) {
     const calculationId = decodeURIComponent(runMatch[1]);
-    const runIndex = store.runs.findIndex((item) => item.calculationId === calculationId);
+    const existing = visibleRuns().find((item) => item.calculationId === calculationId);
+    const runIndex = existing ? store.runs.indexOf(existing) : -1;
     if (runIndex < 0) return jsonResponse({ message: "No se encontró el registro de demostración." }, 404);
     const previous = store.runs[runIndex];
     if (method === "PATCH") {
       if (store.identity.role === "member" && previous.createdByUserId !== store.identity.id) return jsonResponse({ message: "Solo puedes modificar tus propios registros." }, 403);
       const input = parseBody(init) as unknown as EnvironmentalInput;
       const revision = Number(previous.snapshot.revision ?? 1) + 1;
-      const updated = makeCalculation(input, calculationId, revision, previous.createdByUserId ?? store.identity.id, previous.createdByRole ?? "admin");
+      const module = isCompanyModuleInput(input) ? companyModules.find(({ id }) => id === input.subcategory) : undefined;
+      if (isCompanyModuleInput(input)) {
+        if (!store.authenticated || !companyId) return jsonResponse({ message: "Inicia sesión y selecciona una empresa." }, 401);
+        const error = companyModuleActivityError(input, module);
+        if (error) return jsonResponse({ message: error }, 400);
+        input.tenantId = companyId;
+      }
+      const updated = makeCalculation(input, calculationId, revision, previous.createdByUserId ?? store.identity.id, previous.createdByRole ?? "admin", module);
+      if (duplicatesCompanyEmissions(updated, visibleRuns())) return jsonResponse({ message: "Esta fuente ya fue contabilizada para la instalación y el período." }, 409);
       store.history[calculationId] = [{ action: "EDIT", changedAt: new Date().toISOString(), previousRecord: previous }, ...(store.history[calculationId] ?? [])];
       store.runs[runIndex] = updated;
       updateHeadcount(store, input);

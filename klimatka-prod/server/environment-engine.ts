@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { AuthCompany, AuthIdentity, CompanyInvitation, CompanyRegistration, MeasurementModule, MeasurementModuleVersion, UserRegistration } from "../shared/auth.js";
 import type { ActivityCategory, CalculationResult, EnvironmentalInput, EnvironmentalOverview } from "../shared/environment.js";
+import { applicableCompanyFactor, companyModuleActivityError, companyModulePrefix } from "../shared/company-modules.js";
 import { libraryTableCount, libraryTables } from "./environment-data.js";
 
 const databasePath = process.env.SW_ENVIRONMENT_DATABASE_PATH ?? (process.env.VERCEL === "1" ? ":memory:" : path.join(process.cwd(), ".data", "sw-environment-v1.sqlite"));
@@ -160,7 +161,7 @@ function ratingForScore(score: number): string {
   return "Insuficiente";
 }
 
-function validateInput(input: EnvironmentalInput, excludingCalculationId?: string): { errors: string[]; warnings: string[]; normalizedValue: number; normalizedUnit: string } {
+function validateInput(input: EnvironmentalInput, excludingCalculationId?: string, companyModule?: MeasurementModule): { errors: string[]; warnings: string[]; normalizedValue: number; normalizedUnit: string } {
   const errors: string[] = [];
   const warnings: string[] = [];
   if (!input.tenantId?.trim()) errors.push("VD-005 · Falta el identificador de empresa.");
@@ -194,7 +195,10 @@ function validateInput(input: EnvironmentalInput, excludingCalculationId?: strin
   const digitalUnit = input.category === "AI" ? "solicitudes" : "GB";
   let normalizedValue = input.activityValue;
   let normalizedUnit = input.activityUnit;
-  if (input.category === "CUSTOM") {
+  if (input.category === "CUSTOM" && input.subcategory.startsWith(companyModulePrefix)) {
+    const error = companyModuleActivityError(input, companyModule);
+    if (error) errors.push(error);
+  } else if (input.category === "CUSTOM") {
     const module = getMeasurementModuleForPeriod(input.subcategory, input.reportingPeriod);
     if (!module) errors.push("El módulo seleccionado no está disponible.");
     else if (module.version === null) errors.push("El módulo no tiene parámetros vigentes para el período reportado.");
@@ -251,7 +255,7 @@ function validateInput(input: EnvironmentalInput, excludingCalculationId?: strin
   if (input.denominatorValue !== undefined && (!Number.isFinite(input.denominatorValue) || input.denominatorValue <= 0)) errors.push("VD-003 · El denominador de intensidad debe ser mayor que cero.");
 
   if (periodMatch) {
-    const prior = database.prepare("SELECT reporting_period FROM calculation_runs WHERE tenant_id = ? AND facility_id = ? AND category = ? AND reporting_period < ? AND (? IS NULL OR calculation_id != ?) ORDER BY reporting_period DESC LIMIT 1").get(input.tenantId, input.facilityId, input.category, input.reportingPeriod, excludingCalculationId ?? null, excludingCalculationId ?? null) as { reporting_period: string } | undefined;
+    const prior = database.prepare("SELECT reporting_period FROM calculation_runs WHERE tenant_id = ? AND facility_id = ? AND category = ? AND (category != 'CUSTOM' OR subcategory = ?) AND reporting_period < ? AND (? IS NULL OR calculation_id != ?) ORDER BY reporting_period DESC LIMIT 1").get(input.tenantId, input.facilityId, input.category, input.subcategory, input.reportingPeriod, excludingCalculationId ?? null, excludingCalculationId ?? null) as { reporting_period: string } | undefined;
     if (!prior) warnings.push("VD-013 · No hay períodos anteriores para verificar la continuidad de la serie.");
     else {
       const [py, pm] = prior.reporting_period.split("-").map(Number);
@@ -265,8 +269,8 @@ function validateInput(input: EnvironmentalInput, excludingCalculationId?: strin
   return { errors, warnings, normalizedValue, normalizedUnit };
 }
 
-function compute(input: EnvironmentalInput, excludingCalculationId?: string): Omit<CalculationResult, "calculationId" | "createdAt" | "validation"> & { validation: string[] } {
-  const { errors, warnings, normalizedValue, normalizedUnit } = validateInput(input, excludingCalculationId);
+function compute(input: EnvironmentalInput, excludingCalculationId?: string, companyModule?: MeasurementModule): Omit<CalculationResult, "calculationId" | "createdAt" | "validation"> & { validation: string[] } {
+  const { errors, warnings, normalizedValue, normalizedUnit } = validateInput(input, excludingCalculationId, companyModule);
   if (errors.length) throw Object.assign(new Error("Revisa los datos antes de calcular."), { statusCode: 400, errors, warnings });
 
   const qualityValues = Object.values(input.quality);
@@ -451,7 +455,28 @@ function compute(input: EnvironmentalInput, excludingCalculationId?: string): Om
     if (!ar6Gwp) warnings.push("La biblioteca de refrigerantes no especifica versión GWP para este gas; se conserva el valor de referencia sin atribuirlo a AR6.");
   }
 
-  if (input.category === "CUSTOM") {
+  if (input.category === "CUSTOM" && input.subcategory.startsWith(companyModulePrefix)) {
+    const module = companyModule!;
+    const factor = applicableCompanyFactor(module, input.reportingPeriod);
+    scope = factor ? `Scope ${factor.emissionScope} · ${module.name}` : `Indicador ambiental · ${module.name}`;
+    snapshot.measurementModule = { ...module.currentVersion, moduleId: module.id, inputUnit: module.unit, templateId: module.companyTemplateId };
+    snapshot.factorSourceReference = factor?.sourceReference ?? "Sin factor aplicado";
+    if (factor) {
+      snapshot.methodology = "Factor documentado por la empresa";
+      factorValue = factor.factorValue;
+      factorUnit = factor.factorUnit;
+      factorStatus = "FACTOR_EMPRESA";
+      factorUsed = `Módulo ${module.id} v${factor.version}`;
+      sourceReference = factor.sourceReference;
+      co2eTotalTonnes = normalizedValue * factorValue / 1000;
+      breakdown.module_co2e_tonnes = co2eTotalTonnes;
+      warnings.push("Factor documentado por la empresa; Klimatka no verifica su aplicabilidad.");
+    } else {
+      warnings.push(module.currentVersion?.factorValue != null
+        ? "El factor aún no aplica al período reportado; se conserva el indicador sin asignar emisiones."
+        : "El módulo no tiene un factor de GEI; se conserva el indicador sin asignar emisiones.");
+    }
+  } else if (input.category === "CUSTOM") {
     const module = getMeasurementModuleForPeriod(input.subcategory, input.reportingPeriod);
     if (!module || module.version === null) throw Object.assign(new Error("El módulo no tiene parámetros vigentes para el período reportado."), { statusCode: 409 });
     scope = `Indicador ambiental · ${String(module.name)}`;
@@ -648,8 +673,8 @@ function calculationRecord(calculationId: string, input: EnvironmentalInput, com
   };
 }
 
-export function prepareCalculation(input: EnvironmentalInput, createdByRole: "admin" | "member") {
-  const computed = compute(input);
+export function prepareCalculation(input: EnvironmentalInput, createdByRole: "admin" | "member", companyModule?: MeasurementModule) {
+  const computed = compute(input, undefined, companyModule);
   const createdAt = new Date().toISOString();
   const calculationId = `CALC-${createdAt.slice(0, 10).replace(/-/g, "")}-${randomUUID().slice(0, 8)}`;
   return {
@@ -658,11 +683,11 @@ export function prepareCalculation(input: EnvironmentalInput, createdByRole: "ad
   };
 }
 
-export function prepareCalculationUpdate(calculationId: string, tenantId: string, input: EnvironmentalInput, actor: { id: string; role: "admin" | "member" }) {
+export function prepareCalculationUpdate(calculationId: string, tenantId: string, input: EnvironmentalInput, actor: { id: string; role: "admin" | "member" }, companyModule?: MeasurementModule) {
   const current = database.prepare("SELECT * FROM calculation_runs WHERE calculation_id = ? AND tenant_id = ?").get(calculationId, tenantId) as Record<string, unknown> | undefined;
   if (!current) throw Object.assign(new Error("No se encontró el registro que deseas modificar."), { statusCode: 404 });
   if (actor.role === "member" && current.created_by !== actor.id) throw Object.assign(new Error("Solo puedes modificar tus propios registros."), { statusCode: 403 });
-  const computed = compute(input, calculationId);
+  const computed = compute(input, calculationId, companyModule);
   const previousSnapshot = JSON.parse(jsonText(current.snapshot_json)) as Record<string, unknown>;
   const previousRevision = typeof previousSnapshot.revision === "number" ? previousSnapshot.revision : 1;
   const revised = { ...computed, snapshot: { ...computed.snapshot, revision: previousRevision + 1 } };

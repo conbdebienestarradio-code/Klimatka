@@ -161,7 +161,11 @@ function templateRow(category: ActivityCategory, option: CatalogEntry | undefine
 }
 
 function detailLabel(run: CalculationResult, code: string | undefined, options: ReturnType<typeof getCatalog>) {
-  if (run.category === "CUSTOM" && run.scope.startsWith("Indicador ambiental · ")) return run.scope.slice("Indicador ambiental · ".length);
+  if (run.category === "CUSTOM") {
+    const module = run.snapshot.measurementModule as { name?: string } | undefined;
+    if (module?.name) return module.name;
+    if (run.scope.startsWith("Indicador ambiental · ")) return run.scope.slice("Indicador ambiental · ".length);
+  }
   const labels = details[run.category];
   if (!code) return run.category === "WASTE" ? "Destino no informado" : "No indicado";
   return (labels && Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : undefined)
@@ -198,6 +202,7 @@ const providerImpact: ModuleField[] = [
   { label: "Emisiones informadas (kgCO₂e)", width: 25, ...number, read: (a, u) => u?.reportedCo2eKg ?? a?.reportedCo2eKg },
 ];
 const moduleFields: Partial<Record<ActivityCategory, ModuleField[]>> = {
+  CUSTOM: [{ label: "Detalle de la medición", width: 35, read: (activity) => activity?.moduleDetails }],
   ELECTRICITY: [
     { subcategory: "MARKET_BASED", label: "Factor contractual (kgCO₂e/kWh)", width: 25, ...number, read: (a) => a?.contractualFactor },
     { subcategory: "MARKET_BASED", label: "Fuente del factor contractual", width: 28, read: (a) => a?.contractualFactorSource },

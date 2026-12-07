@@ -4,6 +4,7 @@ import { activityCategories, type EnvironmentalInput } from "../../shared/enviro
 import { sha256 } from "../supabase.js";
 import { createCalculation, deleteCalculation, prepareCalculation, prepareCalculationUpdate, syncEnvironmentModules, syncTenantEnvironmentData, updateCalculation, withEnvironmentCache, getAllRuns, getCalculationHistory, getDatabaseHealth, getFacilityHeadcount, getFacilityHeadcounts, getInputOptions, getLibrary, getOverview, getRuns } from "../environment-engine.js";
 import { requireAdmin } from "../auth-middleware.js";
+import { companyModulesRouter, listCompanyModules, loadCompanyModule } from "./company-modules.js";
 
 const qualityDimension = z.union([z.literal(0), z.literal(1), z.literal(2)]);
 const periodQuerySchema = z.object({ year: z.string().regex(/^\d{4}$/).optional(), month: z.string().regex(/^(0[1-9]|1[0-2])$/).optional() });
@@ -14,6 +15,8 @@ const inputSchema = z.object({
   facilityName: z.string(),
   category: z.enum(activityCategories),
   subcategory: z.string(),
+  moduleDetails: z.string().trim().max(240).optional(),
+  moduleNotDuplicated: z.boolean().optional(),
   activityValue: z.number(),
   activityUnit: z.string(),
   geography: z.string(),
@@ -47,6 +50,7 @@ const inputSchema = z.object({
 });
 
 export const environmentRouter = Router();
+environmentRouter.use("/company-modules", companyModulesRouter);
 
 function writeSecretHash() {
   const secret = process.env.KLIMATKA_ENVIRONMENT_WRITE_SECRET;
@@ -103,7 +107,7 @@ function databaseError(error: unknown, fallback: string) {
   const code = (error as { code?: string } | null)?.code;
   const statusCode = code === "23505" ? 409 : code === "P0002" ? 404 : code === "42501" ? 403 : (error as { statusCode?: number } | null)?.statusCode ?? 500;
   const message = code === "23505"
-    ? "Esta fuente ya fue contabilizada para la instalación, categoría y período."
+    ? "Esta fuente ya fue contabilizada para la instalación y el período. Revisa el registro existente antes de volver a incluirla."
     : code === "P0002"
       ? "No se encontró el registro solicitado."
       : code === "42501"
@@ -140,7 +144,10 @@ environmentRouter.get("/options", async (req, res) => {
   try {
     const options = await withEnvironmentCache(async () => {
       await syncModules(req);
-      return getInputOptions(period.success ? period.data : undefined);
+      const options = getInputOptions(period.success ? period.data : undefined);
+      if (process.env.KLIMATKA_LEGACY_ENVIRONMENT_TEST_MODE === "1") return options;
+      const modules = await listCompanyModules(req);
+      return { ...options, modules: [...options.modules, ...modules].sort((a, b) => a.name.localeCompare(b.name, "es")) };
     });
     res.json(options);
   } catch {
@@ -237,7 +244,8 @@ environmentRouter.patch("/runs/:calculationId", async (req, res) => {
         return updateCalculation(req.params.calculationId, tenantId, input, { id: req.auth!.id, role: req.auth!.role as "admin" | "member" });
       }
       await syncTenant(req);
-      const prepared = prepareCalculationUpdate(req.params.calculationId, tenantId, input, { id: req.auth!.id, role: req.auth!.role as "admin" | "member" });
+      const module = input.category === "CUSTOM" ? await loadCompanyModule(req, input.subcategory) : undefined;
+      const prepared = prepareCalculationUpdate(req.params.calculationId, tenantId, input, { id: req.auth!.id, role: req.auth!.role as "admin" | "member" }, module);
       await persistRun(req, "klimatka_environment_update_run", {
         p_tenant_id: tenantId,
         p_calculation_id: req.params.calculationId,
@@ -295,7 +303,8 @@ environmentRouter.post("/calculate", async (req, res) => {
         return createCalculation(input, req.auth!.role as "admin" | "member");
       }
       await syncTenant(req);
-      const prepared = prepareCalculation(input, req.auth!.role as "admin" | "member");
+      const module = input.category === "CUSTOM" ? await loadCompanyModule(req, input.subcategory) : undefined;
+      const prepared = prepareCalculation(input, req.auth!.role as "admin" | "member", module);
       await persistRun(req, "klimatka_environment_create_run", { p_run: prepared.run, p_employee_count: parsed.data.employeeCount ?? null });
       return prepared.result;
     });

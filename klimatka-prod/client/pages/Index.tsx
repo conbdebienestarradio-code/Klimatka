@@ -59,6 +59,8 @@ import CollaboratorsView, { type CompanyMemberProfile } from "../components/Coll
 import SignOutConfirmation from "../components/SignOutConfirmation";
 import RegistrationSuccessDialog from "../components/RegistrationSuccessDialog";
 import VolunteeringView from "../components/VolunteeringView";
+import CompanyModulesView from "../components/CompanyModulesView";
+import { applicableCompanyFactor, companyModuleTemplates } from "@shared/company-modules";
 import { appFetch, resetDemoWorkspace, setActiveCompanyId } from "../lib/demo-api";
 import type { AuthIdentity, MeasurementModule } from "@shared/auth";
 import {
@@ -200,7 +202,7 @@ type ActivityOptions = {
   refrigerants: { code: string; name: string }[];
 };
 
-type View = "Resumen" | "Registros" | "Impacto social" | "Calidad" | "Mi actividad" | "Colaboradores" | "Plan de acción";
+type View = "Resumen" | "Registros" | "Módulos adicionales" | "Impacto social" | "Calidad" | "Mi actividad" | "Colaboradores" | "Plan de acción";
 type PeriodStatus = "loading" | "ready" | "error";
 type PeriodData = { key: string; runs: CalculationResult[]; status: Exclude<PeriodStatus, "loading"> };
 
@@ -406,23 +408,23 @@ function useEnvironmentalData(
   const comparisonRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => {
-    const [overviewResponse, libraryResponse, runsResponse] = await Promise.all(
-      [
-        appFetch("/api/environment/overview"),
-        appFetch(role === "admin" ? "/api/environment/library" : "/api/environment/options"),
-        appFetch("/api/environment/runs"),
-      ],
-    );
-    if (!overviewResponse.ok || !libraryResponse.ok || !runsResponse.ok)
+    const [overviewResponse, optionsResponse, runsResponse, libraryResponse] = await Promise.all([
+      appFetch("/api/environment/overview"),
+      appFetch("/api/environment/options"),
+      appFetch("/api/environment/runs"),
+      role === "admin" ? appFetch("/api/environment/library") : null,
+    ]);
+    if (!overviewResponse.ok || !runsResponse.ok || (libraryResponse && !libraryResponse.ok))
       throw new Error("No fue posible cargar los datos ambientales.");
-    const [overviewData, libraryData, runsData] = await Promise.all([
+    const [overviewData, optionsData, runsData, libraryData] = await Promise.all([
       overviewResponse.json(),
-      libraryResponse.json(),
+      optionsResponse.ok ? optionsResponse.json() : null,
       runsResponse.json(),
+      libraryResponse?.json() ?? null,
     ]);
     setOverview(overviewData);
-    setLibrary(role === "admin" ? libraryData : null);
-    setActivityOptions(libraryData);
+    setLibrary(libraryData);
+    setActivityOptions(optionsData);
     setRuns(runsData);
   }, [role, companyId, demoMode]);
   const refreshPeriodRuns = useCallback(
@@ -490,6 +492,7 @@ function useEnvironmentalData(
     overview,
     library,
     activityOptions,
+    setActivityOptions,
     runs,
     periodRuns: current?.runs ?? [],
     periodHeadcounts: current?.headcounts ?? [],
@@ -630,6 +633,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     overview,
     library,
     activityOptions,
+    setActivityOptions,
     runs,
     periodRuns,
     periodHeadcounts,
@@ -672,8 +676,8 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
   const [personalRuns, setPersonalRuns] = useState<CalculationResult[]>([]);
   const [personalLoading, setPersonalLoading] = useState(false);
   const [personalError, setPersonalError] = useState("");
-  const [captureCategory, setCaptureCategory] =
-    useState<ActivityCategory>("ELECTRICITY");
+  const [captureCategory, setCaptureCategory] = useState<ActivityCategory>("ELECTRICITY");
+  const [captureModule, setCaptureModule] = useState<MeasurementModule>();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [recordModuleValue, setRecordModuleValue] = useState("");
@@ -754,19 +758,22 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     setError("");
     setCaptureOpen(true);
   };
-  const openCapture = (category: ActivityCategory = "ELECTRICITY") => {
+  const openCapture = (category: ActivityCategory = "ELECTRICITY", module?: MeasurementModule) => {
+    setCaptureModule(module);
     setEditingRun(null);
     setCaptureMode("corporate");
     setCaptureCategory(category);
     showCapture();
   };
   const openPersonalCapture = () => {
+    setCaptureModule(undefined);
     setEditingRun(null);
     setCaptureMode("personal");
     setCaptureCategory("ELECTRICITY");
     showCapture();
   };
   const openEdit = (run: CalculationResult) => {
+    setCaptureModule(undefined);
     setEditingRun(run);
     setCaptureMode("corporate");
     setCaptureCategory(run.category);
@@ -1058,6 +1065,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
   const navItems: { label: View; icon: typeof BarChart3 }[] = [
     { label: "Resumen", icon: BarChart3 },
     { label: "Registros", icon: ClipboardCheck },
+    { label: "Módulos adicionales", icon: Activity },
     { label: "Impacto social", icon: HandHeart },
     ...(identity.role === "admin"
       ? [{ label: "Calidad" as const, icon: ShieldCheck }]
@@ -1288,6 +1296,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
                   onCreate={openCapture}
                   onBrowse={() => openView("Registros")}
                   onSocial={() => openView("Impacto social")}
+                  onModules={() => openView("Módulos adicionales")}
                   moduleFilter={moduleFilter}
                   onBrowsePeriod={() => {
                     setRecordsUsePeriod(true);
@@ -1328,6 +1337,23 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
                     return collaborator ? `${collaborator.firstName} ${collaborator.lastName}`.trim() : run.createdByRole === "member" ? "colaborador" : "administración";
                   }}
                   deleting={saving}
+                />
+              )}
+              {view === "Módulos adicionales" && (
+                <CompanyModulesView
+                  modules={activityOptions?.modules ?? []}
+                  isAdmin={identity.role === "admin"}
+                  onCreated={(module) => {
+                    setActivityOptions((current) => current ? { ...current, modules: [...(current.modules ?? []), module] } : current);
+                    if (!activityOptions) void refresh().catch(() => undefined);
+                  }}
+                  onCapture={(module) => openCapture("CUSTOM", module)}
+                  onBrowse={(module) => {
+                    setQuery("");
+                    setRecordsUsePeriod(false);
+                    setRecordModuleValue(`CUSTOM:${module.id}`);
+                    openView("Registros");
+                  }}
                 />
               )}
               {view === "Calidad" && <QualityView runs={runs} />}
@@ -1371,6 +1397,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
           captureMode={captureMode}
           library={activityOptions}
           initialCategory={captureCategory}
+          initialModule={captureModule}
           initialRun={editingRun}
           saving={saving}
           error={error}
@@ -1411,6 +1438,7 @@ function Dashboard({
   onCreate,
   onBrowse,
   onSocial,
+  onModules,
   moduleFilter,
   onBrowsePeriod,
   onQuality,
@@ -1441,6 +1469,7 @@ function Dashboard({
   onCreate: (category?: ActivityCategory) => void;
   onBrowse: () => void;
   onSocial: () => void;
+  onModules: () => void;
   moduleFilter: RecordModuleFilter;
   onBrowsePeriod: () => void;
   onQuality?: () => void;
@@ -2348,7 +2377,7 @@ function Dashboard({
                 <button
                   className="module-tile"
                   key={category}
-                  onClick={() => onCreate(category)}
+                  onClick={() => category === "CUSTOM" ? onModules() : onCreate(category)}
                 >
                   <span
                     className={`module-icon module-${category.toLowerCase()}`}
@@ -2358,7 +2387,7 @@ function Dashboard({
                   <span>
                     <b>{categoryLabels[category]}</b>
                     <small>
-                      {categoryRuns
+                      {category === "CUSTOM" ? "Plantillas e indicadores propios" : categoryRuns
                         ? `${categoryRuns} ${categoryRuns === 1 ? "registro" : "registros"} · ${periodLabel}`
                         : "Aún sin registros"}
                     </small>
@@ -2742,6 +2771,7 @@ function RunRow({
   deleting: boolean;
 }) {
   const source = run.snapshot.activity as EnvironmentalInput | undefined;
+  const operationalModule = run.category === "CUSTOM" && run.co2eTotalTonnes === null;
   const Icon = categoryIcons[run.category];
   return (
     <article className="run-row">
@@ -2765,13 +2795,13 @@ function RunRow({
             ? run.digitalUsage.reportedCo2eKg === undefined
               ? "No cuantificado"
               : amountText(run.digitalUsage.reportedCo2eKg, 2)
-            : amountText(run.co2eTotalTonnes, 3)}{" "}
+            : operationalModule ? "Sin GEI" : amountText(run.co2eTotalTonnes, 3)}{" "}
           <small>
             {run.digitalUsage
               ? run.digitalUsage.reportedCo2eKg === undefined
                 ? "impacto"
                 : "kgCO₂e informado"
-              : "tCO₂e"}
+              : operationalModule ? null : "tCO₂e"}
           </small>
         </b>
         <span>
@@ -2784,7 +2814,7 @@ function RunRow({
       </div>
       <StatusTag
         tone={
-          run.digitalUsage
+          run.digitalUsage || operationalModule
             ? "neutral"
             : run.fallbackApplied
               ? "amber"
@@ -2795,7 +2825,7 @@ function RunRow({
       >
         {run.digitalUsage
           ? "Uso digital"
-          : run.fallbackApplied
+          : operationalModule ? "Operativo" : run.fallbackApplied
             ? "Fallback"
             : run.thresholdStatus === "NORMAL"
               ? "Calculado"
@@ -2814,6 +2844,7 @@ function RunRow({
           <ChevronDown size={13} aria-hidden="true" />
         </summary>
         <div className="run-detail-grid">
+          {source?.moduleDetails && <div><span>Detalle de la medición</span><b>{source.moduleDetails}</b></div>}
           {run.digitalUsage && (
             <>
               <div>
@@ -3278,6 +3309,7 @@ function CaptureModal({
   captureMode,
   library,
   initialCategory,
+  initialModule,
   initialRun,
   saving,
   error,
@@ -3290,6 +3322,7 @@ function CaptureModal({
   captureMode: "corporate" | "personal";
   library: ActivityOptions | null;
   initialCategory: ActivityCategory;
+  initialModule?: MeasurementModule;
   initialRun: CalculationResult | null;
   saving: boolean;
   error: string;
@@ -3303,7 +3336,7 @@ function CaptureModal({
     initialRun?.category ?? initialCategory,
   );
   const [subcategory, setSubcategory] = useState(
-    initialActivity?.subcategory ?? "LOCATION_BASED",
+    initialActivity?.subcategory ?? initialModule?.id ?? "LOCATION_BASED",
   );
   const [activityValue, setActivityValue] = useState(
     initialActivity ? String(initialActivity.activityValue) : "",
@@ -3317,7 +3350,12 @@ function CaptureModal({
   const [reportingPeriod, setReportingPeriod] = useState(
     initialActivity?.reportingPeriod ?? monthNow,
   );
-  const [periodModules, setPeriodModules] = useState<MeasurementModule[]>(library?.modules ?? []);
+  const [periodModules, setPeriodModules] = useState<MeasurementModule[]>(() => {
+    const modules = library?.modules ?? [];
+    return initialModule && !modules.some(({ id }) => id === initialModule.id) ? [...modules, initialModule] : modules;
+  });
+  const [moduleDetails, setModuleDetails] = useState(initialActivity?.moduleDetails ?? "");
+  const [moduleNotDuplicated, setModuleNotDuplicated] = useState(initialActivity?.moduleNotDuplicated ?? false);
   const [employeeCount, setEmployeeCount] = useState(
     !allowHeadcount || initialActivity?.employeeCount === undefined
       ? ""
@@ -3507,7 +3545,9 @@ function CaptureModal({
   const selectedFuel = library?.fuels.find(
     (fuel) => fuel.code === activeSubcategory,
   );
-  const selectedModule = periodModules.find((module) => module.id === activeSubcategory);
+  const selectedModule = category === "CUSTOM" ? periodModules.find((module) => module.id === activeSubcategory) : undefined;
+  const companyTemplate = companyModuleTemplates.find(({ id }) => id === selectedModule?.companyTemplateId);
+  const companyFactor = applicableCompanyFactor(selectedModule, reportingPeriod);
   const unitsByCategory: Record<ActivityCategory, string[]> = {
     ELECTRICITY: ["kWh", "MWh", "Wh", "GJ", "MJ"],
     FUEL:
@@ -3595,6 +3635,7 @@ function CaptureModal({
       facilityName,
       category,
       subcategory: activeSubcategory,
+      ...(selectedModule?.companyTemplateId ? { moduleDetails, moduleNotDuplicated } : {}),
       activityValue: value,
       activityUnit: activeUnit,
       geography,
@@ -3749,6 +3790,7 @@ function CaptureModal({
                 value={activeSubcategory}
                 onChange={(event) => {
                   setSubcategory(event.target.value);
+                  setModuleNotDuplicated(false);
                   const fuel = library?.fuels.find(
                     (item) => item.code === event.target.value,
                   );
@@ -3769,7 +3811,7 @@ function CaptureModal({
                   ? "Solicitudes de IA"
                   : category === "INTERNET"
                     ? "Tráfico total"
-                    : "Cantidad"
+                    : selectedModule?.companyTemplateId ? selectedModule.metricName : "Cantidad"
               }
             >
               <input
@@ -3794,6 +3836,21 @@ function CaptureModal({
                 ))}
               </select>
             </InputField>
+            {selectedModule?.companyTemplateId && (
+              <>
+                <div className="form-grid-span">
+                  <InputField label={companyTemplate?.detailLabel ?? "Detalle de la medición (opcional)"}>
+                    <input className="form-control" value={moduleDetails} onChange={(event) => setModuleDetails(event.target.value)} maxLength={240} required={!!companyTemplate} />
+                  </InputField>
+                </div>
+                {companyFactor ? (
+                  <label className="form-grid-span company-module-confirm">
+                    <input type="checkbox" required checked={moduleNotDuplicated} onChange={(event) => setModuleNotDuplicated(event.target.checked)} />
+                    <span>Para el alcance {companyFactor.emissionScope}, confirmo que esta actividad no se contabilizó en otro registro de GEI.</span>
+                  </label>
+                ) : <p className="special-hint">Se registrará el indicador sin emisiones de GEI para este período.</p>}
+              </>
+            )}
             <InputField label={captureMode === "personal" ? "Lugar de la actividad" : "Instalación"}>
               <input
                 value={facilityName}

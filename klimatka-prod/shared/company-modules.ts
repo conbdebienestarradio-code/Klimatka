@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { MeasurementModule } from "./auth.js";
+import type { EnvironmentalInput } from "./environment.js";
 
 export const companyModulePrefix = "company-module-";
 export const companyModuleTemplates = [
@@ -30,6 +31,21 @@ export const companyModuleSchema = z.object({
 });
 
 export type CompanyModuleDraft = z.infer<typeof companyModuleSchema>;
+
+export function applicableCompanyFactor(module: MeasurementModule | undefined, period: string) {
+  const version = module?.currentVersion;
+  return module?.companyTemplateId && version && version.emissionScope && version.factorValue !== null && version.sourceReference.trim() && version.validFrom <= `${period}-01` ? version : null;
+}
+
+export function companyModuleActivityError(input: EnvironmentalInput, module?: MeasurementModule) {
+  if (!module || module.id !== input.subcategory || !module.companyTemplateId) return "El módulo seleccionado no está disponible para esta empresa.";
+  if (module.unit !== input.activityUnit) return "La unidad no coincide con la definida para este módulo.";
+  const template = companyModuleTemplates.find(({ id }) => id === module.companyTemplateId);
+  if (template && !input.moduleDetails?.trim()) return `Completa el detalle de la medición: ${template.detailLabel.toLocaleLowerCase("es")}.`;
+  const factor = applicableCompanyFactor(module, input.reportingPeriod);
+  if (factor && !input.moduleNotDuplicated) return "Confirma que esta actividad no está incluida en otro registro de GEI.";
+  if (factor && !Number.isFinite(input.activityValue * factor.factorValue)) return "El resultado excede el rango admitido. Revisa la cantidad y el factor.";
+}
 
 export function companyModuleFromDraft(draft: CompanyModuleDraft, id: string, createdAt: string): MeasurementModule {
   const { name, description, unit, metricName, templateId, emission } = draft;

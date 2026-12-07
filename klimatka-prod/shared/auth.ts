@@ -50,6 +50,7 @@ export interface MeasurementModuleVersion {
   metricName: string;
   factorValue: number | null;
   factorUnit: string;
+  emissionScope?: 1 | 3;
   sourceReference: string;
   status: "VIGENTE" | "PENDIENTE_VALIDACION_OFICIAL";
   validFrom: string;
@@ -64,5 +65,6 @@ export interface MeasurementModule {
   unit: string;
   metricName: string;
   active: boolean;
+  companyTemplateId?: string;
   currentVersion: MeasurementModuleVersion | null;
 }

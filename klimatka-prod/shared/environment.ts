@@ -22,6 +22,8 @@ export interface EnvironmentalInput {
   facilityName: string;
   category: ActivityCategory;
   subcategory: string;
+  moduleDetails?: string;
+  moduleNotDuplicated?: boolean;
   activityValue: number;
   activityUnit: string;
   geography: string;

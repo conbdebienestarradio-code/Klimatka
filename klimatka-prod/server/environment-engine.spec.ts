@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import type { EnvironmentalInput } from "../shared/environment.js";
+import { companyModuleFromDraft, companyModuleSchema, type CompanyModuleDraft } from "../shared/company-modules.js";
 
 let server: Server;
 let baseUrl = "";
@@ -398,6 +399,32 @@ describe.sequential("environmental calculation API", () => {
     expect(switchedBack.body.company.id).toBe(firstCompany.body.company.id);
     const firstCompanyRuns = await request("/api/environment/runs?year=2026", undefined, undefined, consultantCookie);
     expect(firstCompanyRuns.body.map((run: Record<string, any>) => run.calculationId)).toContain(firstRun.body.calculationId);
+  });
+
+  it("applies documented company factors only in their effective period and declared scope", async () => {
+    const { prepareCalculation } = await import("./environment-engine.js");
+    const draft: CompanyModuleDraft = {
+      templateId: "freight", name: "Transporte terrestre", description: "", unit: "t·km", metricName: "Carga transportada por distancia",
+      emission: { scope: 3, factorValue: 0.125, sourceReference: "Factor de prueba · 2026 · Venezuela", validFrom: "2026-06-01" },
+    };
+    const module = companyModuleFromDraft(draft, "company-module-freight-test", "2026-06-14T00:00:00Z");
+    const input: EnvironmentalInput = {
+      ...electricityInput, category: "CUSTOM", subcategory: module.id, activityUnit: "t·km", activityValue: 800,
+      sourceReference: "GUÍA-00201", moduleDetails: "Camión contratado, ruta de 80 km", moduleNotDuplicated: true,
+    };
+    expect(prepareCalculation(input, "admin", module).result).toMatchObject({
+      scope: "Scope 3 · Transporte terrestre", co2eTotalTonnes: 0.1, metricValue: 800, metricUnit: "t·km", sourceReference: "GUÍA-00201",
+      snapshot: { activity: { moduleDetails: input.moduleDetails }, factorSourceReference: draft.emission.sourceReference, measurementModule: { moduleId: module.id } },
+    });
+    expect(prepareCalculation({ ...input, reportingPeriod: "2026-05", moduleNotDuplicated: false }, "admin", module).result).toMatchObject({
+      scope: "Indicador ambiental · Transporte terrestre", co2eTotalTonnes: null, factorValue: null,
+    });
+    expect(() => prepareCalculation(input, "admin")).toThrow(expect.objectContaining({ errors: ["El módulo seleccionado no está disponible para esta empresa."] }));
+    expect(() => prepareCalculation({ ...input, moduleNotDuplicated: false }, "admin", module)).toThrow(expect.objectContaining({ errors: ["Confirma que esta actividad no está incluida en otro registro de GEI."] }));
+    expect(() => prepareCalculation({ ...input, moduleDetails: "" }, "admin", module)).toThrow(expect.objectContaining({ errors: [expect.stringContaining("Completa el detalle")] }));
+    expect(companyModuleSchema.safeParse({ ...draft, emission: { ...draft.emission, sourceReference: "" } }).success).toBe(false);
+    expect(companyModuleSchema.safeParse({ ...draft, templateId: "water-reuse" }).success).toBe(false);
+    expect(companyModuleSchema.safeParse({ ...draft, emission: { ...draft.emission, scope: 1 } }).success).toBe(false);
   });
 
   it("restricts module administration and versions custom parameters by effective date", async () => {
