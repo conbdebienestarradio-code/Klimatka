@@ -249,6 +249,29 @@ const categoryLabels: Record<ActivityCategory, string> = {
   INTERNET: "Internet",
   CUSTOM: "Módulos adicionales",
 };
+type RecordModuleOption = { value: string; label: string };
+type RecordModuleFilter = {
+  value: string;
+  options: RecordModuleOption[];
+  onChange: (value: string) => void;
+};
+
+const recordCategories = activityCategories.map((value) => ({ value, label: categoryLabels[value] }));
+const customModulePrefix = "Indicador ambiental · ";
+
+function recordModule(run: CalculationResult): RecordModuleOption {
+  if (run.category === "CUSTOM") {
+    const activity = run.snapshot.activity as EnvironmentalInput | undefined;
+    const module = run.snapshot.measurementModule as { moduleId: string; name: string } | undefined;
+    const id = module?.moduleId ?? activity?.subcategory;
+    if (id) {
+      const label = module?.name ?? (run.scope.startsWith(customModulePrefix) ? run.scope.slice(customModulePrefix.length) : id);
+      return { value: `CUSTOM:${id}`, label };
+    }
+  }
+  return { value: run.category, label: categoryLabels[run.category] };
+}
+
 const categoryIcons: Record<ActivityCategory, typeof Zap> = {
   ELECTRICITY: Zap,
   FUEL: Flame,
@@ -651,6 +674,8 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     useState<ActivityCategory>("ELECTRICITY");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [recordModuleValue, setRecordModuleValue] = useState("");
+  const [recordsUsePeriod, setRecordsUsePeriod] = useState(false);
   const [notice, setNotice] = useState("");
   const [successConfirmation, setSuccessConfirmation] = useState<{ title: string; description: string } | null>(null);
   const [error, setError] = useState("");
@@ -672,15 +697,34 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     captureTrigger.current = null;
   }, [captureOpen, successConfirmation]);
 
-  const filteredRuns = useMemo(
-    () =>
-      runs.filter((run) =>
-        `${run.calculationId} ${run.scope} ${run.factorUsed} ${run.reportingPeriod} ${categoryLabels[run.category]}`
-          .toLowerCase()
-          .includes(query.toLowerCase()),
-      ),
-    [runs, query],
-  );
+  const recordModuleOptions = useMemo(() => {
+    const customModules = new Map<string, RecordModuleOption>();
+    for (const run of [...runs, ...periodRuns]) {
+      if (run.category !== "CUSTOM") continue;
+      const option = recordModule(run);
+      if (option.value !== "CUSTOM" && !customModules.has(option.value)) customModules.set(option.value, option);
+    }
+    for (const module of activityOptions?.modules ?? []) {
+      const value = `CUSTOM:${module.id}`;
+      customModules.set(value, { value, label: module.name });
+    }
+    return [...recordCategories, ...[...customModules.values()].sort((a, b) => a.label.localeCompare(b.label, "es"))];
+  }, [runs, periodRuns, activityOptions]);
+  const moduleFilter: RecordModuleFilter = {
+    value: recordModuleOptions.some(({ value }) => value === recordModuleValue) ? recordModuleValue : "",
+    options: recordModuleOptions,
+    onChange: setRecordModuleValue,
+  };
+  const recordRuns = recordsUsePeriod && view === "Registros" ? periodRuns : runs;
+  const filteredRuns = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    return recordRuns.filter((run) => {
+      if (view === "Mi actividad" && run.createdByUserId !== identity.id) return false;
+      const module = recordModule(run);
+      return (!moduleFilter.value || run.category === moduleFilter.value || module.value === moduleFilter.value)
+        && `${run.calculationId} ${run.scope} ${run.factorUsed} ${run.reportingPeriod} ${categoryLabels[run.category]} ${module.label}`.toLowerCase().includes(search);
+    });
+  }, [recordRuns, moduleFilter.value, query, view, identity.id]);
   const currentYear = new Date().getFullYear();
   const yearOptions = Array.from({ length: currentYear - 1899 }, (_, index) =>
     String(currentYear - index),
@@ -1208,6 +1252,11 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
                   onMonthChange={setSelectedMonth}
                   onCreate={openCapture}
                   onBrowse={() => openView("Registros")}
+                  moduleFilter={moduleFilter}
+                  onBrowsePeriod={() => {
+                    setRecordsUsePeriod(true);
+                    openView("Registros");
+                  }}
                   onQuality={identity.role === "admin" ? () => openView("Calidad") : undefined}
                   onExport={downloadReport}
                   onExportPowerBi={() => void downloadMeasurements("power-bi")}
@@ -1218,9 +1267,13 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
               {(view === "Registros" || view === "Mi actividad") && (
                 <RecordsView
                   title={view === "Mi actividad" ? "Mis registros" : "Registros de cálculo"}
-                  runs={view === "Mi actividad" ? filteredRuns.filter((run) => run.createdByUserId === identity.id) : filteredRuns}
+                  runs={filteredRuns}
                   query={query}
                   setQuery={setQuery}
+                  moduleFilter={moduleFilter}
+                  periodFilter={recordsUsePeriod && view === "Registros" ? selectedPeriodLabel : undefined}
+                  status={recordsUsePeriod && view === "Registros" ? periodStatus : "ready"}
+                  onClearPeriod={() => setRecordsUsePeriod(false)}
                   onCreate={() => openCapture()}
                   onEdit={openEdit}
                   onDelete={deleteActivity}
@@ -1313,6 +1366,8 @@ function Dashboard({
   onMonthChange,
   onCreate,
   onBrowse,
+  moduleFilter,
+  onBrowsePeriod,
   onQuality,
   onExport,
   onExportPowerBi,
@@ -1340,6 +1395,8 @@ function Dashboard({
   onMonthChange: (month: string) => void;
   onCreate: (category?: ActivityCategory) => void;
   onBrowse: () => void;
+  moduleFilter: RecordModuleFilter;
+  onBrowsePeriod: () => void;
   onQuality?: () => void;
   onExport: () => void;
   onExportPowerBi: () => void;
@@ -1765,6 +1822,13 @@ function Dashboard({
           <span className="live-dot" />
           {periodLabel}
         </span>
+        <div className="period-records">
+          <span>Registros de {periodLabel}</span>
+          <RecordModuleSelect {...moduleFilter} />
+          <button type="button" className="button-secondary" onClick={onBrowsePeriod}>
+            Consultar registros <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        </div>
       </div>
       <ScopeEmissionsChart
         current={{ label: periodLabel, runs, status: periodStatus }}
@@ -2466,11 +2530,27 @@ function EmissionsChart({
   );
 }
 
+function RecordModuleSelect({ value, options, onChange }: RecordModuleFilter) {
+  return (
+    <label className="record-module-filter">
+      <span>Módulo</span>
+      <select className="form-control" aria-label="Módulo" value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Todos los módulos</option>
+        {options.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function RecordsView({
   title,
   runs,
   query,
   setQuery,
+  moduleFilter,
+  periodFilter,
+  status,
+  onClearPeriod,
   onCreate,
   onEdit,
   onDelete,
@@ -2483,6 +2563,10 @@ function RecordsView({
   runs: CalculationResult[];
   query: string;
   setQuery: (value: string) => void;
+  moduleFilter: RecordModuleFilter;
+  periodFilter?: string;
+  status: PeriodStatus;
+  onClearPeriod: () => void;
   onCreate: () => void;
   onEdit: (run: CalculationResult) => void;
   onDelete: (run: CalculationResult) => void;
@@ -2491,6 +2575,13 @@ function RecordsView({
   creatorLabel: (run: CalculationResult) => string | undefined;
   deleting: boolean;
 }) {
+  const hasFilters = Boolean(query.trim() || moduleFilter.value || periodFilter);
+  const clearFilters = () => {
+    setQuery("");
+    moduleFilter.onChange("");
+    onClearPeriod();
+  };
+
   return (
     <>
       <div className="page-heading page-heading-small">
@@ -2515,13 +2606,20 @@ function RecordsView({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Buscar por categoría, período o factor…"
+              aria-label="Buscar registros"
             />
           </div>
-          <span className="records-count">
-            {runs.length} {runs.length === 1 ? "registro" : "registros"}
+          <RecordModuleSelect {...moduleFilter} />
+          {periodFilter && (
+            <button type="button" className="button-secondary records-period" aria-label={`Quitar filtro de período: ${periodFilter}`} onClick={onClearPeriod}>
+              <CalendarDays size={14} aria-hidden="true" /> {periodFilter} <X size={13} aria-hidden="true" />
+            </button>
+          )}
+          <span className="records-count" role="status">
+            {status === "ready" ? `${runs.length} ${runs.length === 1 ? "registro" : "registros"}` : status === "loading" ? "Cargando registros…" : "No se pudieron cargar los registros del período."}
           </span>
         </div>
-        {runs.length ? (
+        {status !== "ready" ? null : runs.length ? (
           <div className="records-list">
             {runs.map((run) => (
               <RunRow
@@ -2537,7 +2635,14 @@ function RecordsView({
             ))}
           </div>
         ) : (
-          <EmptyState
+          hasFilters ? (
+            <EmptyState
+              icon={Search}
+              title="No hay registros para estos filtros"
+              description="Elige otro módulo, cambia la búsqueda o quita los filtros para ver más registros."
+              action={<button type="button" className="button-secondary" onClick={clearFilters}>Limpiar filtros</button>}
+            />
+          ) : <EmptyState
             icon={ClipboardCheck}
             title="Todavía no hay actividades"
             description="Al registrar una factura, medición o dato operativo, aparecerá aquí con su trazabilidad completa."
