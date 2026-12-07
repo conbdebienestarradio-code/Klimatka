@@ -7,6 +7,7 @@ import {
   createEnvironmentalReport,
 } from "./environment-report";
 import { buildMeasurementWorkbook } from "./measurement-matrix";
+import { emissionsByScope } from "./emissions-by-scope";
 
 vi.mock("write-excel-file/browser", () => ({ default: vi.fn() }));
 
@@ -59,6 +60,34 @@ function makeRun(
     ...overrides,
   };
 }
+
+describe("emissions by scope", () => {
+  it("groups subcategories and keeps contractual electricity separate from the grid", () => {
+    const totals = emissionsByScope([
+      makeRun({ scope: "Scope 1", category: "FUEL", co2eTotalTonnes: 1 }),
+      makeRun({ scope: "Scope 1 · Fugas fugitivas", category: "REFRIGERANT", co2eTotalTonnes: 2 }),
+      makeRun(),
+      makeRun({ scope: "Scope 2 · Market-based", co2eTotalTonnes: 5 }),
+      makeRun({ scope: "Scope 2", snapshot: { activity: { subcategory: "MARKET_BASED" } }, co2eTotalTonnes: 3 }),
+      makeRun({ scope: "Scope 3 · Residuos", category: "WASTE", co2eTotalTonnes: 4 }),
+      makeRun({ scope: "Scope 3 · Materiales", category: "MATERIAL", co2eTotalTonnes: 6 }),
+    ]);
+    expect(totals).toEqual({ direct: 3, grid: 2, contractual: 8, indirect: 10 });
+  });
+
+  it("preserves measured zero and does not count excluded or unassigned emissions", () => {
+    const totals = emissionsByScope([
+      makeRun({ scope: "Scope 1", co2eTotalTonnes: 0 }),
+      makeRun({ co2eTotalTonnes: null }),
+      makeRun({ scope: "Scope 3", dataQualityRating: "Insuficiente" }),
+      makeRun({ scope: "Scope 3", digitalUsage: { provider: "Proveedor de prueba" } }),
+      makeRun({ scope: "Scope 3", category: "INTERNET" }),
+      makeRun({ scope: "Scope 3", co2eTotalTonnes: Number.NaN }),
+      makeRun({ scope: "Huella hídrica operacional", category: "WATER" }),
+    ]);
+    expect(totals).toEqual({ direct: 0, grid: null, contractual: null, indirect: null });
+  });
+});
 
 describe("environmental executive PDF report", () => {
   it("excludes insufficient-quality runs from trusted totals", () => {

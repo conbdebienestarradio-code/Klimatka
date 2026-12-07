@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowDownRight,
+  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   BarChart3,
@@ -40,8 +41,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { emissionsByScope } from "../lib/emissions-by-scope";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -198,6 +199,8 @@ type ActivityOptions = {
 };
 
 type View = "Resumen" | "Registros" | "Calidad" | "Mi actividad" | "Colaboradores" | "Plan de acción";
+type PeriodStatus = "loading" | "ready" | "error";
+type PeriodData = { key: string; runs: CalculationResult[]; status: Exclude<PeriodStatus, "loading"> };
 
 type CalculationError = {
   message?: string;
@@ -372,9 +375,10 @@ function useEnvironmentalData(
   const [library, setLibrary] = useState<Library | null>(null);
   const [activityOptions, setActivityOptions] = useState<ActivityOptions | null>(null);
   const [runs, setRuns] = useState<CalculationResult[]>([]);
-  const [periodRuns, setPeriodRuns] = useState<CalculationResult[]>([]);
-  const [periodHeadcounts, setPeriodHeadcounts] = useState<FacilityHeadcount[]>([]);
-  const [comparisonRuns, setComparisonRuns] = useState<CalculationResult[]>([]);
+  const [periodData, setPeriodData] = useState<(PeriodData & { headcounts: FacilityHeadcount[] }) | null>(null);
+  const [comparisonData, setComparisonData] = useState<PeriodData | null>(null);
+  const periodRequest = useRef(0);
+  const comparisonRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => {
     const [overviewResponse, libraryResponse, runsResponse] = await Promise.all(
@@ -404,18 +408,21 @@ function useEnvironmentalData(
     ) => {
       const periodQuery = new URLSearchParams({ year: selectedYear });
       if (selectedMode === "MENSUAL") periodQuery.set("month", selectedMonth);
-      const [response, headcountsResponse] = await Promise.all([
-        appFetch(`/api/environment/runs?${periodQuery.toString()}`),
-        appFetch(`/api/environment/headcounts?${periodQuery.toString()}`),
-      ]);
-      if (!response.ok || !headcountsResponse.ok)
-        throw new Error("No fue posible cargar los registros del período.");
-      const [runsData, headcountsData] = await Promise.all([
-        response.json(),
-        headcountsResponse.json(),
-      ]);
-      setPeriodRuns(runsData);
-      setPeriodHeadcounts(headcountsData);
+      const key = periodQuery.toString();
+      const request = ++periodRequest.current;
+      try {
+        const [response, headcountsResponse] = await Promise.all([
+          appFetch(`/api/environment/runs?${key}`),
+          appFetch(`/api/environment/headcounts?${key}`),
+        ]);
+        if (!response.ok || !headcountsResponse.ok)
+          throw new Error("No fue posible cargar los registros del período.");
+        const [runs, headcounts] = await Promise.all([response.json(), headcountsResponse.json()]);
+        if (request === periodRequest.current) setPeriodData({ key, runs, headcounts, status: "ready" });
+      } catch (error) {
+        if (request === periodRequest.current) setPeriodData({ key, runs: [], headcounts: [], status: "error" });
+        throw error;
+      }
     },
     [companyId, year, periodMode, month, demoMode],
   );
@@ -427,14 +434,17 @@ function useEnvironmentalData(
     ) => {
       const periodQuery = new URLSearchParams({ year: selectedYear });
       if (selectedMode === "MENSUAL") periodQuery.set("month", selectedMonth);
-      const response = await appFetch(
-        `/api/environment/runs?${periodQuery.toString()}`,
-      );
-      if (!response.ok)
-        throw new Error(
-          "No fue posible cargar los registros del período de comparación.",
-        );
-      setComparisonRuns(await response.json());
+      const key = periodQuery.toString();
+      const request = ++comparisonRequest.current;
+      try {
+        const response = await appFetch(`/api/environment/runs?${key}`);
+        if (!response.ok) throw new Error("No fue posible cargar los registros del período de comparación.");
+        const runs = await response.json();
+        if (request === comparisonRequest.current) setComparisonData({ key, runs, status: "ready" });
+      } catch (error) {
+        if (request === comparisonRequest.current) setComparisonData({ key, runs: [], status: "error" });
+        throw error;
+      }
     },
     [companyId, comparisonYear, periodMode, month, demoMode],
   );
@@ -448,14 +458,19 @@ function useEnvironmentalData(
       () => undefined,
     );
   }, [refreshPeriodRuns, refreshComparisonRuns]);
+  const querySuffix = periodMode === "MENSUAL" ? `&month=${month}` : "";
+  const current = periodData?.key === `year=${year}${querySuffix}` ? periodData : null;
+  const comparison = comparisonData?.key === `year=${comparisonYear}${querySuffix}` ? comparisonData : null;
   return {
     overview,
     library,
     activityOptions,
     runs,
-    periodRuns,
-    periodHeadcounts,
-    comparisonRuns,
+    periodRuns: current?.runs ?? [],
+    periodHeadcounts: current?.headcounts ?? [],
+    comparisonRuns: comparison?.runs ?? [],
+    periodStatus: current?.status ?? "loading" as const,
+    comparisonStatus: comparison?.status ?? "loading" as const,
     loading,
     refresh,
     refreshPeriodRuns,
@@ -582,6 +597,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
   const [periodMode, setPeriodMode] = useState<"ANUAL" | "MENSUAL">("ANUAL");
   const [selectedYear, setSelectedYear] = useState(monthNow.slice(0, 4));
   const [selectedMonth, setSelectedMonth] = useState(monthNow.slice(5, 7));
+  const [showScopeComparison, setShowScopeComparison] = useState(false);
   const [comparisonYear, setComparisonYear] = useState(
     String(new Date().getFullYear() - 1),
   );
@@ -593,6 +609,8 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     periodRuns,
     periodHeadcounts,
     comparisonRuns,
+    periodStatus,
+    comparisonStatus,
     loading,
     refresh,
     refreshPeriodRuns,
@@ -606,8 +624,21 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     comparisonYear,
     demoMode,
   );
-  const [view, setView] = useState<View>("Resumen");
+  const [navigation, setNavigation] = useState<{ view: View; scrollY: number }[]>([
+    { view: "Resumen", scrollY: 0 },
+  ]);
+  const view = navigation[navigation.length - 1].view;
+  const previousView = navigation[navigation.length - 2]?.view;
+  const contentRef = useRef<HTMLDivElement>(null);
+  const hasNavigated = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!hasNavigated.current) return;
+    contentRef.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: navigation[navigation.length - 1].scrollY, behavior: "instant" });
+  }, [navigation]);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const captureTrigger = useRef<HTMLElement | null>(null);
   const [captureMode, setCaptureMode] = useState<"corporate" | "personal">("corporate");
   const [editingRun, setEditingRun] = useState<CalculationResult | null>(null);
   const [collaborators, setCollaborators] = useState<CompanyMemberProfile[]>([]);
@@ -634,6 +665,13 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
   const userInitials = `${identity.firstName[0] ?? ""}${identity.lastName[0] ?? ""}`.toUpperCase();
   const companyInitials = identity.company!.name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
 
+  useLayoutEffect(() => {
+    if (captureOpen || successConfirmation || !captureTrigger.current) return;
+    const target = captureTrigger.current.isConnected ? captureTrigger.current : contentRef.current;
+    target?.focus({ preventScroll: true });
+    captureTrigger.current = null;
+  }, [captureOpen, successConfirmation]);
+
   const filteredRuns = useMemo(
     () =>
       runs.filter((run) =>
@@ -654,25 +692,38 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     periodMode === "ANUAL"
       ? selectedYear
       : `${monthOptions[Number(selectedMonth) - 1]} ${selectedYear}`;
+  const openView = (next: View) => {
+    setMobileNavOpen(false);
+    if (next === view) return;
+    hasNavigated.current = true;
+    setNavigation([
+      ...navigation.slice(0, -1),
+      { view, scrollY: window.scrollY },
+      { view: next, scrollY: 0 },
+    ]);
+  };
+  const showCapture = () => {
+    captureTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setError("");
+    setCaptureOpen(true);
+  };
   const openCapture = (category: ActivityCategory = "ELECTRICITY") => {
     setEditingRun(null);
     setCaptureMode("corporate");
     setCaptureCategory(category);
-    setCaptureOpen(true);
+    showCapture();
   };
   const openPersonalCapture = () => {
     setEditingRun(null);
     setCaptureMode("personal");
     setCaptureCategory("ELECTRICITY");
-    setError("");
-    setCaptureOpen(true);
+    showCapture();
   };
   const openEdit = (run: CalculationResult) => {
     setEditingRun(run);
     setCaptureMode("corporate");
     setCaptureCategory(run.category);
-    setError("");
-    setCaptureOpen(true);
+    showCapture();
   };
 
   const submitActivity = async (input: EnvironmentalInput) => {
@@ -724,17 +775,19 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
           ? (yearOptions.find((year) => year !== capturedYear) ??
             comparisonYear)
           : comparisonYear;
-      setSelectedYear(capturedYear);
-      setSelectedMonth(capturedMonth);
-      setComparisonYear(nextComparisonYear);
+      const showCapturedPeriod = view === "Resumen";
+      if (showCapturedPeriod) {
+        setSelectedYear(capturedYear);
+        setSelectedMonth(capturedMonth);
+        setComparisonYear(nextComparisonYear);
+      }
       await Promise.all([
         refresh(),
-        refreshPeriodRuns(capturedYear, periodMode, capturedMonth),
-        refreshComparisonRuns(nextComparisonYear, periodMode, capturedMonth),
+        refreshPeriodRuns(showCapturedPeriod ? capturedYear : selectedYear, periodMode, showCapturedPeriod ? capturedMonth : selectedMonth),
+        refreshComparisonRuns(showCapturedPeriod ? nextComparisonYear : comparisonYear, periodMode, showCapturedPeriod ? capturedMonth : selectedMonth),
       ]);
       setCaptureOpen(false);
       if (editingRun) {
-        setView("Resumen");
         setSuccessConfirmation({
           title: "Registro actualizado satisfactoriamente",
           description: `La actividad se recalculó para ${formatPeriod(calculated.reportingPeriod)}. La versión anterior permanece en el historial.${headcountNotice}`,
@@ -880,11 +933,11 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
       if (!response.ok) throw new Error(result.message ?? "No se pudo cambiar de empresa.");
       setActiveCompanyId(companyId);
       if (demoMode) {
-  onIdentityChange(result as AuthIdentity);
-  setMobileNavOpen(false);
-  return;
-}
-window.location.assign("/");
+        onIdentityChange(result as AuthIdentity);
+        setMobileNavOpen(false);
+        return;
+      }
+      window.location.assign("/");
     } catch (cause) {
       setCompanySwitchError(cause instanceof Error ? cause.message : "No se pudo cambiar de empresa.");
     } finally {
@@ -924,9 +977,8 @@ window.location.assign("/");
   }, [identity.role, identity.company!.id]);
 
   useEffect(() => {
-    if (view !== "Colaboradores") return;
-    void loadPersonalRuns();
-    void loadCollaborators();
+    if (view === "Colaboradores") void loadPersonalRuns();
+    if (view === "Colaboradores" || view === "Registros") void loadCollaborators();
   }, [view, loadPersonalRuns, loadCollaborators]);
 
   const navItems: { label: View; icon: typeof BarChart3 }[] = [
@@ -1013,10 +1065,8 @@ window.location.assign("/");
             <button
               key={label}
               className={`nav-item ${view === label ? "nav-active" : ""}`}
-              onClick={() => {
-                setView(label);
-                setMobileNavOpen(false);
-              }}
+              aria-current={view === label ? "page" : undefined}
+              onClick={() => openView(label)}
             >
               <Icon size={18} strokeWidth={1.8} />
               <span>{label}</span>
@@ -1030,7 +1080,7 @@ window.location.assign("/");
             </span>
             <b>Diagnóstico confiable</b>
             <p>Datos trazables. Decisiones con impacto.</p>
-            <button onClick={() => setView(identity.role === "admin" ? "Calidad" : "Mi actividad")}>
+            <button onClick={() => openView(identity.role === "admin" ? "Calidad" : "Mi actividad")}>
               {identity.role === "admin" ? "Conoce el método" : "Ver mi actividad"} <ArrowRight size={13} />
             </button>
           </div>
@@ -1106,8 +1156,13 @@ window.location.assign("/");
           </div>
         </header>
 
-        <div className="content-wrap">
+        <div className="content-wrap" ref={contentRef} tabIndex={-1} role="region" aria-label={view}>
           {demoMode && <div className="demo-mode-banner" role="status"><b>Modo demostración</b><span>Datos ficticios guardados solo en este navegador.</span><button type="button" onClick={resetDemoWorkspace}>Reiniciar demo</button></div>}
+          {previousView && (
+            <button type="button" className="button-secondary view-back" onClick={() => setNavigation((history) => history.slice(0, -1))}>
+              <ArrowLeft size={16} aria-hidden="true" /> Volver a {previousView}
+            </button>
+          )}
           {notice && (
             <div className="notice-bar">
               <Check size={15} />
@@ -1131,6 +1186,10 @@ window.location.assign("/");
                   runs={periodRuns}
                   headcounts={periodHeadcounts}
                   comparisonRuns={comparisonRuns}
+                  periodStatus={periodStatus}
+                  comparisonStatus={comparisonStatus}
+                  showScopeComparison={showScopeComparison}
+                  onScopeComparisonChange={setShowScopeComparison}
                   periodMode={periodMode}
                   selectedYear={selectedYear}
                   selectedMonth={selectedMonth}
@@ -1148,8 +1207,8 @@ window.location.assign("/");
                   onComparisonYearChange={setComparisonYear}
                   onMonthChange={setSelectedMonth}
                   onCreate={openCapture}
-                  onBrowse={() => setView("Registros")}
-                  onQuality={identity.role === "admin" ? () => setView("Calidad") : undefined}
+                  onBrowse={() => openView("Registros")}
+                  onQuality={identity.role === "admin" ? () => openView("Calidad") : undefined}
                   onExport={downloadReport}
                   onExportPowerBi={() => void downloadMeasurements("power-bi")}
                   onDownloadMatrixTemplate={() => void downloadMeasurements("matrix-template")}
@@ -1170,7 +1229,7 @@ window.location.assign("/");
                   creatorLabel={(run) => {
                     if (!run.createdByUserId) return undefined;
                     if (run.createdByUserId === identity.id) return "tú";
-                    const collaborator = (identity.company!.invitedCollaborators ?? []).find((person) => person.id === run.createdByUserId);
+                    const collaborator = collaborators.find((person) => person.id === run.createdByUserId);
                     return collaborator ? `${collaborator.firstName} ${collaborator.lastName}`.trim() : run.createdByRole === "member" ? "colaborador" : "administración";
                   }}
                   deleting={saving}
@@ -1219,6 +1278,7 @@ window.location.assign("/");
           saving={saving}
           error={error}
           onClose={() => {
+            if (saving) return;
             setCaptureOpen(false);
             setEditingRun(null);
             setError("");
@@ -1237,6 +1297,10 @@ function Dashboard({
   runs,
   headcounts,
   comparisonRuns,
+  periodStatus,
+  comparisonStatus,
+  showScopeComparison,
+  onScopeComparisonChange,
   periodMode,
   selectedYear,
   selectedMonth,
@@ -1260,6 +1324,10 @@ function Dashboard({
   runs: CalculationResult[];
   headcounts: FacilityHeadcount[];
   comparisonRuns: CalculationResult[];
+  periodStatus: PeriodStatus;
+  comparisonStatus: PeriodStatus;
+  showScopeComparison: boolean;
+  onScopeComparisonChange: (showComparison: boolean) => void;
   periodMode: "ANUAL" | "MENSUAL";
   selectedYear: string;
   selectedMonth: string;
@@ -1637,8 +1705,9 @@ function Dashboard({
           <small>Consulta el desempeño ambiental por año o por mes.</small>
         </div>
         <label>
-          <span>Vista</span>
+          <span id="period-mode-label">Vista</span>
           <select
+            aria-labelledby="period-mode-label"
             value={periodMode}
             onChange={(event) =>
               onPeriodModeChange(event.target.value as "ANUAL" | "MENSUAL")
@@ -1649,8 +1718,9 @@ function Dashboard({
           </select>
         </label>
         <label>
-          <span>Año</span>
+          <span id="period-year-label">Año</span>
           <select
+            aria-labelledby="period-year-label"
             value={selectedYear}
             onChange={(event) => onYearChange(event.target.value)}
           >
@@ -1663,8 +1733,9 @@ function Dashboard({
         </label>
         {periodMode === "MENSUAL" && (
           <label>
-            <span>Mes</span>
+            <span id="period-month-label">Mes</span>
             <select
+              aria-labelledby="period-month-label"
               value={selectedMonth}
               onChange={(event) => onMonthChange(event.target.value)}
             >
@@ -1677,8 +1748,9 @@ function Dashboard({
           </label>
         )}
         <label>
-          <span>Comparar con</span>
+          <span id="period-comparison-label">Comparar con</span>
           <select
+            aria-labelledby="period-comparison-label"
             value={comparisonYear}
             onChange={(event) => onComparisonYearChange(event.target.value)}
           >
@@ -1694,6 +1766,12 @@ function Dashboard({
           {periodLabel}
         </span>
       </div>
+      <ScopeEmissionsChart
+        current={{ label: periodLabel, runs, status: periodStatus }}
+        comparison={{ label: comparisonPeriodLabel, runs: comparisonRuns, status: comparisonStatus }}
+        showComparison={showScopeComparison}
+        onComparisonChange={onScopeComparisonChange}
+      />
       <section
         className="panel comparison-panel"
         aria-label="Comparación entre períodos"
@@ -2224,6 +2302,72 @@ function MetricCard({
   );
 }
 
+const scopeRows = [
+  { key: "direct", label: "Alcance 1", description: "Emisiones directas" },
+  { key: "grid", label: "Alcance 2", description: "Electricidad · factor de red" },
+  { key: "indirect", label: "Alcance 3", description: "Otras emisiones indirectas" },
+  { key: "contractual", label: "Alcance 2 · alternativa", description: "Electricidad · factor contractual" },
+] as const;
+
+const scopeTonnesFormat = new Intl.NumberFormat("es-VE", { maximumFractionDigits: 6 });
+
+type ScopePeriod = { label: string; runs: CalculationResult[]; status: PeriodStatus };
+
+function ScopeEmissionsChart({ current, comparison, showComparison, onComparisonChange }: {
+  current: ScopePeriod;
+  comparison: ScopePeriod;
+  showComparison: boolean;
+  onComparisonChange: (showComparison: boolean) => void;
+}) {
+  const period = showComparison ? comparison : current;
+  const currentTotals = useMemo(() => emissionsByScope(current.runs), [current.runs]);
+  const comparisonTotals = useMemo(() => emissionsByScope(comparison.runs), [comparison.runs]);
+  const totals = showComparison ? comparisonTotals : currentTotals;
+  const maximum = Math.max(0, ...Object.values(currentTotals).map((value) => value ?? 0), ...Object.values(comparisonTotals).map((value) => value ?? 0));
+
+  return (
+    <section className="panel scope-chart" aria-labelledby="scope-chart-title">
+      <div className="panel-heading scope-chart-heading">
+        <div>
+          <span className="panel-kicker">INVENTARIO GEI · {period.label}</span>
+          <h2 id="scope-chart-title">Emisiones GEI por alcance</h2>
+        </div>
+        <div className="scope-chart-switch" role="group" aria-label="Período de la gráfica">
+          <button type="button" aria-pressed={!showComparison} onClick={() => onComparisonChange(false)}>Consultado</button>
+          <button type="button" aria-pressed={showComparison} onClick={() => onComparisonChange(true)}>Comparación</button>
+        </div>
+      </div>
+      <div aria-live="polite" aria-busy={period.status === "loading"}>
+        {period.status !== "ready" ? (
+          <p className="scope-chart-note">
+            {period.status === "loading" ? "Cargando emisiones del período…" : "No se pudieron cargar las emisiones del período."}
+          </p>
+        ) : (
+          <ul className="scope-chart-bars" aria-label={`Emisiones del período: ${period.label}`}>
+            {scopeRows.filter(({ key }) => key !== "contractual" || totals.contractual !== null).map(({ key, label, description }) => {
+              const tonnes = totals[key];
+              return (
+                <li className={`scope-row scope-row-${key}`} key={key}>
+                  <div className="scope-row-label"><b>{label}</b><span>{description}</span></div>
+                  <div className="scope-row-track" aria-hidden="true" data-missing={tonnes === null}>
+                    <span style={{ width: `${tonnes !== null && maximum > 0 ? (tonnes / maximum) * 100 : 0}%` }} />
+                  </div>
+                  <strong className="scope-row-value" data-missing={tonnes === null}>
+                    {tonnes === null ? "Sin datos" : `${tonnes > 0 && tonnes < 0.000001 ? "<0,000001" : scopeTonnesFormat.format(tonnes)} tCO₂e`}
+                  </strong>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      <p className="scope-chart-note">
+        Solo incluye emisiones asignadas a un alcance y excluye registros de calidad insuficiente. El factor contractual del alcance 2 se muestra aparte y no se suma al factor de red.
+      </p>
+    </section>
+  );
+}
+
 function EmissionsChart({
   data,
 }: {
@@ -2494,7 +2638,9 @@ function RunRow({
       ) : <span className="run-readonly-label">Solo lectura</span>}
       <details className="run-details">
         <summary>
-          Ver trazabilidad <ChevronDown size={13} />
+          <span className="details-closed-label">Ver trazabilidad</span>
+          <span className="details-open-label">Ocultar trazabilidad</span>
+          <ChevronDown size={13} aria-hidden="true" />
         </summary>
         <div className="run-detail-grid">
           {run.digitalUsage && (
@@ -2644,7 +2790,9 @@ function RunHistory({ calculationId }: { calculationId: string }) {
   return (
     <details className="run-history" onToggle={loadHistory}>
       <summary>
-        Historial de versiones <ChevronDown size={13} />
+        <span className="details-closed-label">Historial de versiones</span>
+        <span className="details-open-label">Ocultar historial</span>
+        <ChevronDown size={13} aria-hidden="true" />
       </summary>
       {loading && <p className="run-history-message">Cargando historial…</p>}
       {error && <p className="run-history-message">{error}</p>}
@@ -3397,12 +3545,8 @@ function CaptureModal({
                   : "El motor valida la fuente y el factor antes de guardar un resultado trazable para la empresa."}
             </p>
           </div>
-          <button
-            className="icon-button modal-close"
-            onClick={onClose}
-            aria-label="Cerrar"
-          >
-            <X size={18} />
+          <button type="button" className="button-secondary capture-back" onClick={onClose} disabled={saving} autoFocus>
+            <ArrowLeft size={16} aria-hidden="true" /> Volver
           </button>
         </div>
         {!initialRun && <div className={`capture-scope-notice ${captureMode === "personal" ? "capture-scope-private" : "capture-scope-corporate"}`} role="note"><span>{captureMode === "personal" ? <LockKeyhole size={15} /> : <Building2 size={15} />}</span><p><b>{captureMode === "personal" ? "Medición personal aislada" : "Medición incorporada al impacto de la empresa"}</b><small>{captureMode === "personal" ? "Solo tú podrás consultarla; no se comparte con la empresa." : "Aparecerá en el reporte corporativo y quedará atribuida a tu perfil."}</small></p></div>}
@@ -4014,6 +4158,7 @@ function CaptureModal({
               type="button"
               className="button-secondary"
               onClick={onClose}
+              disabled={saving}
             >
               Cancelar
             </button>

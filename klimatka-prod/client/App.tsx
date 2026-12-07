@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 import type { AuthIdentity } from "@shared/auth";
 import { appFetch, getDemoIdentity, isDemoMode, saveDemoIdentity } from "./lib/demo-api";
@@ -21,6 +21,24 @@ function ProtectedIndex() {
   const demoMode = isDemoMode();
   const [identity, setIdentity] = useState<AuthIdentity | null | undefined>(demoMode ? getDemoIdentity() : undefined);
   const [manageCompanies, setManageCompanies] = useState(false);
+  const workspaceScroll = useRef<number | null>(null);
+  const openCompanyManager = () => {
+    workspaceScroll.current = window.scrollY;
+    setManageCompanies(true);
+  };
+  const updateIdentity = (nextIdentity: AuthIdentity) => {
+    if (demoMode) saveDemoIdentity(nextIdentity);
+    if (nextIdentity.company?.id !== identity?.company?.id) workspaceScroll.current = null;
+    setIdentity(nextIdentity);
+  };
+
+  useLayoutEffect(() => {
+    if (manageCompanies) window.scrollTo({ top: 0, behavior: "instant" });
+    else if (workspaceScroll.current !== null) {
+      window.scrollTo({ top: workspaceScroll.current, behavior: "instant" });
+      workspaceScroll.current = null;
+    }
+  }, [manageCompanies]);
 
   useEffect(() => {
     if (demoMode) return;
@@ -39,15 +57,20 @@ function ProtectedIndex() {
     return () => { active = false; };
   }, [demoMode]);
 
-  if (demoMode && !identity) return <Navigate to="/login?demo=1" replace />;
-  if (demoMode && identity) {
-    if (!identity.company || manageCompanies) return <CompanyManager identity={identity} onIdentityChange={(nextIdentity) => { saveDemoIdentity(nextIdentity); setIdentity(nextIdentity); }} onContinue={() => setManageCompanies(false)} />;
-    return <Index identity={identity as AuthIdentity & { company: NonNullable<AuthIdentity["company"]> }} onManageCompanies={() => setManageCompanies(true)} demoMode />;
-  }
   if (identity === undefined) return <main className="auth-loading">Comprobando el acceso…</main>;
-  if (!identity) return <Navigate to="/login" replace />;
-  if (!identity.company || manageCompanies) return <CompanyManager identity={identity} onIdentityChange={setIdentity} onContinue={() => setManageCompanies(false)} />;
-  return <Index identity={identity as AuthIdentity & { company: NonNullable<AuthIdentity["company"]> }} onManageCompanies={() => setManageCompanies(true)} />;
+  if (!identity) return <Navigate to={demoMode ? "/login?demo=1" : "/login"} replace />;
+  return (
+    <>
+      {identity.company && (
+        <div hidden={manageCompanies}>
+          <Index identity={{ ...identity, company: identity.company }} onIdentityChange={updateIdentity} onManageCompanies={openCompanyManager} demoMode={demoMode} />
+        </div>
+      )}
+      {(!identity.company || manageCompanies) && (
+        <CompanyManager identity={identity} onIdentityChange={updateIdentity} onContinue={() => setManageCompanies(false)} />
+      )}
+    </>
+  );
 }
 
 const queryClient = new QueryClient();
