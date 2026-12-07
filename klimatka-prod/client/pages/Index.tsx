@@ -21,6 +21,7 @@ import {
   Film,
   Flame,
   Gauge,
+  HandHeart,
   Leaf,
   Lightbulb,
   LoaderCircle,
@@ -57,6 +58,7 @@ import CompanyAccessModal from "../components/CompanyAccessModal";
 import CollaboratorsView, { type CompanyMemberProfile } from "../components/CollaboratorsView";
 import SignOutConfirmation from "../components/SignOutConfirmation";
 import RegistrationSuccessDialog from "../components/RegistrationSuccessDialog";
+import VolunteeringView from "../components/VolunteeringView";
 import { appFetch, resetDemoWorkspace, setActiveCompanyId } from "../lib/demo-api";
 import type { AuthIdentity, MeasurementModule } from "@shared/auth";
 import {
@@ -198,7 +200,7 @@ type ActivityOptions = {
   refrigerants: { code: string; name: string }[];
 };
 
-type View = "Resumen" | "Registros" | "Calidad" | "Mi actividad" | "Colaboradores" | "Plan de acción";
+type View = "Resumen" | "Registros" | "Impacto social" | "Calidad" | "Mi actividad" | "Colaboradores" | "Plan de acción";
 type PeriodStatus = "loading" | "ready" | "error";
 type PeriodData = { key: string; runs: CalculationResult[]; status: Exclude<PeriodStatus, "loading"> };
 
@@ -1056,6 +1058,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
   const navItems: { label: View; icon: typeof BarChart3 }[] = [
     { label: "Resumen", icon: BarChart3 },
     { label: "Registros", icon: ClipboardCheck },
+    { label: "Impacto social", icon: HandHeart },
     ...(identity.role === "admin"
       ? [{ label: "Calidad" as const, icon: ShieldCheck }]
       : [{ label: "Mi actividad" as const, icon: Activity }]),
@@ -1182,10 +1185,12 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
             <b>{view}</b>
           </div>
           <div className="topbar-right">
-            <span className="period-chip">
-              <span className="live-dot" /> Período consultado{" "}
-              <b>{selectedPeriodLabel}</b>
-            </span>
+            {view !== "Impacto social" && (
+              <span className="period-chip">
+                <span className="live-dot" /> Período consultado{" "}
+                <b>{selectedPeriodLabel}</b>
+              </span>
+            )}
             <span className="topbar-divider" />
             <button
               className="icon-button notification-button"
@@ -1244,7 +1249,9 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
               </button>
             </div>
           )}
-          {loading ? (
+          {view === "Impacto social" ? (
+            <VolunteeringView companyName={identity.company.name} userId={identity.id} isAdmin={identity.role === "admin"} />
+          ) : loading ? (
             <div className="loading-state">
               <LoaderCircle className="spin" size={24} />
               <span>Preparando tu espacio ambiental…</span>
@@ -1280,6 +1287,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
                   onMonthChange={setSelectedMonth}
                   onCreate={openCapture}
                   onBrowse={() => openView("Registros")}
+                  onSocial={() => openView("Impacto social")}
                   moduleFilter={moduleFilter}
                   onBrowsePeriod={() => {
                     setRecordsUsePeriod(true);
@@ -1298,7 +1306,11 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
                   runs={filteredRuns}
                   query={query}
                   setQuery={setQuery}
-                  moduleFilter={moduleFilter}
+                  moduleFilter={view === "Registros" ? {
+                    ...moduleFilter,
+                    options: [...moduleFilter.options, { value: "volunteering", label: "Voluntariado (impacto social)" }],
+                    onChange: (value) => value === "volunteering" ? openView("Impacto social") : moduleFilter.onChange(value),
+                  } : moduleFilter}
                   periodFilter={recordsUsePeriod && view === "Registros" ? selectedPeriodLabel : undefined}
                   status={recordsUsePeriod && view === "Registros" ? periodStatus : "ready"}
                   onClearPeriod={() => setRecordsUsePeriod(false)}
@@ -1325,13 +1337,15 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
               )}
             </>
           )}
-          <footer className="footer-note">
-            <span>SW Inteligencia Ambiental Empresarial</span>
-            <span>
-              <span className="footer-dot" /> Factores trazables · GHG Protocol
-              · IPCC AR6
-            </span>
-          </footer>
+          {view !== "Impacto social" && (
+            <footer className="footer-note">
+              <span>SW Inteligencia Ambiental Empresarial</span>
+              <span>
+                <span className="footer-dot" /> Factores trazables · GHG Protocol
+                · IPCC AR6
+              </span>
+            </footer>
+          )}
         </div>
       </main>
       {mobileNavOpen && (
@@ -1396,6 +1410,7 @@ function Dashboard({
   onMonthChange,
   onCreate,
   onBrowse,
+  onSocial,
   moduleFilter,
   onBrowsePeriod,
   onQuality,
@@ -1425,6 +1440,7 @@ function Dashboard({
   onMonthChange: (month: string) => void;
   onCreate: (category?: ActivityCategory) => void;
   onBrowse: () => void;
+  onSocial: () => void;
   moduleFilter: RecordModuleFilter;
   onBrowsePeriod: () => void;
   onQuality?: () => void;
@@ -2351,6 +2367,16 @@ function Dashboard({
                 </button>
               );
             })}
+          </div>
+          <div className="social-module-group">
+            <div className="panel-heading"><h2>Impacto social</h2></div>
+            <div className="module-grid">
+              <button type="button" className="module-tile" onClick={onSocial}>
+                <span className="module-icon module-volunteering"><HandHeart size={17} /></span>
+                <span><b>Voluntariado</b><small>Horas aportadas y personas impactadas</small></span>
+                <ArrowUpRight size={14} className="module-arrow" />
+              </button>
+            </div>
           </div>
         </article>
       </section>

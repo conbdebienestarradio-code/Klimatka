@@ -302,6 +302,41 @@
 .module-air { color: #71877f; background: #eff4f1; }
 .module-ai { color: #75649b; background: #f2eff9; }
 .module-internet { color: #4c8190; background: #eaf4f5; }
+.module-volunteering { color: #8c5d63; background: #faedf0; }
+.social-module-group { margin-top: 16px; padding-top: 14px; border-top: 1px solid #edf0eb; }
+.social-module-group .module-grid { grid-template-columns: minmax(0, 250px); margin-top: 9px; }
+.volunteering-view .page-heading p { max-width: 66ch; }
+.volunteering-notice { overflow-wrap: anywhere; }
+.volunteering-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+.volunteering-stats > div { min-width: 0; padding: 14px 16px; }
+.volunteering-stats dt, .volunteering-totals dt, .volunteering-details dt { color: #52665a; font-size: 12px; }
+.volunteering-stats dd { margin: 4px 0 0; color: #214b39; font-size: 24px; font-weight: 600; overflow-wrap: anywhere; }
+.volunteering-stats small { color: #68776b; font-size: 11px; }
+.volunteering-stats-note { display: block; margin-top: 4px; font-weight: 400; }
+.volunteering-records { min-height: 220px; }
+.volunteering-records .panel-heading { margin-bottom: 12px; }
+.volunteering-feedback { padding: 24px 0; color: #52665a; text-align: center; font-size: 13px; }
+.volunteering-feedback .button-secondary { margin-top: 10px; }
+.volunteering-list { margin: 0; padding: 0; list-style: none; }
+.volunteering-record { padding: 15px 0; }
+.volunteering-record + .volunteering-record { border-top: 1px solid #edf0eb; }
+.volunteering-record-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 9px; }
+.volunteering-record-heading h3 { margin: 0; color: #284638; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.volunteering-record-heading p { margin: 3px 0 0; color: #68776b; font-size: 11px; overflow-wrap: anywhere; }
+.volunteering-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 127px), 1fr)); gap: 10px 12px; margin: 11px 0 0; padding: 10px 12px; border-radius: 8px; background: #f6f9f5; }
+.volunteering-details dd, .volunteering-totals dd { margin: 2px 0 0; color: #214b39; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.volunteering-modal { width: min(580px, 100%); }
+.volunteering-modal .modal-header p, .volunteering-modal .field-label { color: #52665a; font-size: 12px; overflow-wrap: anywhere; }
+.volunteering-modal .form-control { min-height: 38px; font-size: 13px; }
+.volunteering-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0 0; padding: 10px 12px; border-radius: 8px; background: #eef6ec; }
+.volunteering-view .button-primary:disabled, .volunteering-modal button:disabled { opacity: .6; cursor: not-allowed; }
+@media (max-width: 480px) {
+  .volunteering-stats { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .volunteering-stats > div { padding: 9px 12px; }
+  .volunteering-stats dd { margin-top: 0; }
+  .volunteering-record-heading .button-secondary { gap: 4px; padding-inline: 6px; }
+  .volunteering-modal .form-control { font-size: 16px; }
+}
 .digital-usage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 0 0 8px; }
 .digital-usage-panel { padding: 17px 18px 14px; }
 .digital-usage-total { display: block; margin: 14px 0 12px; color: #244b38; font-size: 24px; font-weight: 600; line-height: 1.15; }

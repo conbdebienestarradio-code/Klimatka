@@ -1,6 +1,7 @@
 import writeXlsxFile, { type CellObject, type Row } from "write-excel-file/browser";
 import { activityCategories, type ActivityCategory, type CalculationResult, type EnvironmentalInput } from "@shared/environment";
 import klimaWordmark from "./klimatka-logo-wordmark.png?inline";
+import type { VolunteeringRecord } from "@shared/volunteering";
 
 type CatalogEntry = { code: string; name: string; unit?: string };
 type MeasurementCatalog = {
@@ -493,4 +494,22 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
     ...sheet,
     images: [{ content, contentType: "image/png", anchor: { row: 1, column: 1 }, width: 135, height: 26, dpi: 96, offsetX: 10, offsetY: 9, title: "Klimatka", description: "Logo de Klimatka" }],
   })));
+}
+
+export function buildVolunteeringWorkbook(companyName: string, records: VolunteeringRecord[]) {
+  return writeXlsxFile([tableSheet("Voluntariado", "Impacto social · Voluntariado", `${companyName} · ${records.length} actividades en la selección`, [
+    { label: "Referencia", width: 48 },
+    { label: "Fecha de la actividad", width: 20 },
+    { label: "Nombre de la actividad", width: 40 },
+    { label: "Horas por participante", width: 22, ...number },
+    { label: "Participantes", width: 17, ...integer },
+    { label: "Valor por hora por participante", width: 27, ...number },
+    { label: "Moneda local", width: 14 },
+    { label: "Personas impactadas", width: 20, ...integer },
+    { label: "Horas totales aportadas", width: 23, ...number },
+    { label: "Equivalente monetario total", width: 24, ...number },
+  ], records.map((record) => [
+    record.reference, record.date, record.name, record.hoursPerParticipant, record.participants,
+    record.hourlyRate, record.currency, record.peopleReached, record.totalHours, record.totalValue,
+  ]), [{ label: "ACTIVIDAD DE VOLUNTARIADO", size: 8, color: evergreen }, { label: "APORTE CALCULADO", size: 2, color: slate }], false)]);
 }

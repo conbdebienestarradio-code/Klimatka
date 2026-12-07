@@ -14,7 +14,7 @@ const validCurrencies = new Set(volunteeringCurrencies);
 
 const atMostDecimals = (digits: number) => (value: number) => Number(value.toFixed(digits)) === value;
 
-export const volunteeringSchema = z.object({
+const volunteeringFields = z.object({
   date: z.iso.date({ error: "Ingresa una fecha de actividad válida." }).refine((value) => !value.startsWith("0000"), "Ingresa una fecha de actividad válida."),
   name: z.string().trim().min(1, "Ingresa el nombre de la actividad.").max(volunteeringLimits.name, "El nombre puede tener hasta 160 caracteres."),
   hoursPerParticipant: z.number().positive().max(volunteeringLimits.hoursPerParticipant).refine(atMostDecimals(2), "Usa hasta dos decimales en las horas por participante."),
@@ -22,12 +22,15 @@ export const volunteeringSchema = z.object({
   hourlyRate: z.number().nonnegative().max(volunteeringLimits.hourlyRate).refine(atMostDecimals(4), "Usa hasta cuatro decimales en el valor por hora."),
   currency: z.string().refine((value) => validCurrencies.has(value), "Selecciona una moneda válida."),
   peopleReached: z.number().int().nonnegative().max(volunteeringLimits.peopleReached),
-}).refine((activity) => volunteeringTotals(activity).totalValue <= volunteeringLimits.totalValue, {
-  message: "El equivalente monetario excede el máximo permitido.",
-  path: ["hourlyRate"],
 });
 
-export type VolunteeringActivity = z.infer<typeof volunteeringSchema>;
+export type VolunteeringActivity = z.infer<typeof volunteeringFields>;
+
+export const volunteeringSchema = volunteeringFields.refine((activity) => volunteeringTotals(activity).totalValue <= volunteeringLimits.totalValue, {
+  message: "El equivalente monetario excede el máximo permitido.",
+  path: ["hourlyRate"],
+  when: ({ value }) => volunteeringFields.safeParse(value).success,
+});
 
 export type VolunteeringRecord = VolunteeringActivity & {
   id: string;

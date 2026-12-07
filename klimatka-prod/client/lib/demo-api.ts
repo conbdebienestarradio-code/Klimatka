@@ -6,6 +6,7 @@ import type {
   EnvironmentalOverview,
   FacilityHeadcount,
 } from "@shared/environment";
+import { volunteeringReference, volunteeringSchema, volunteeringTotals, type VolunteeringRecord } from "@shared/volunteering";
 import { demoIdentity, demoOverview, demoRuns, getDemoHeadcounts } from "./demo-data";
 import { supabase } from "./supabase";
 
@@ -44,6 +45,7 @@ type DemoStore = {
   authenticated: boolean;
   identity: AuthIdentity;
   runs: CalculationResult[];
+  volunteering: (VolunteeringRecord & { companyId: string })[];
   history: Record<string, DemoHistoryEntry[]>;
   headcounts: FacilityHeadcount[];
   invitations: DemoInvitation[];
@@ -122,6 +124,7 @@ function initialStore(): DemoStore {
     authenticated: true,
     identity: { ...demoIdentity, companies: demoIdentity.company ? [demoIdentity.company] : [] },
     runs: demoRuns,
+    volunteering: [],
     history: {},
     headcounts: getDemoHeadcounts(String(currentYear)),
     invitations: [],
@@ -140,7 +143,7 @@ function readStore(): DemoStore {
         const members = Array.isArray(parsed.members) ? parsed.members : [{ id: parsed.identity.id, email: parsed.identity.email, firstName: parsed.identity.firstName, lastName: parsed.identity.lastName, jobTitle: parsed.identity.jobTitle, role: parsed.identity.role === "member" ? "member" as const : "admin" as const, companyId: company.id, joinedAt: new Date().toISOString() }];
         const invitations = parsed.invitations.map((invitation) => ({ ...invitation, company: invitation.company ?? company }));
         const passwordResets = Array.isArray(parsed.passwordResets) ? parsed.passwordResets : [];
-        return { ...parsed, members, invitations, passwordResets };
+        return { ...parsed, members, invitations, passwordResets, volunteering: parsed.volunteering ?? [] };
       }
     }
   } catch {
@@ -453,6 +456,42 @@ export async function demoApiFetch(input: RequestInfo | URL, init?: RequestInit)
     store.passwordResets = store.passwordResets.filter((item) => item.token !== token);
     writeStore(store);
     return jsonResponse({ message: "Contraseña de demostración actualizada. No se cambió ninguna cuenta real." });
+  }
+
+  const volunteeringPath = /^\/api\/volunteering(?:\/([\w-]+))?$/.exec(path);
+  if (volunteeringPath) {
+    if (!store.authenticated) return jsonResponse({ message: "Inicia sesión para continuar." }, 401);
+    const { company, id: userId, role } = store.identity;
+    if (!company || !store.members.some((member) => member.id === userId && member.companyId === company.id)) {
+      return jsonResponse({ message: "Crea o selecciona una empresa para continuar." }, 409);
+    }
+    const records = store.volunteering.filter((record) => record.companyId === company.id);
+    const id = volunteeringPath[1];
+    if (!id && method === "GET") {
+      return jsonResponse(records.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)).map(({ companyId, ...record }) => record));
+    }
+    if ((!id && method === "POST") || (id && method === "PATCH")) {
+      const existing = id ? records.find((record) => record.id === id) : undefined;
+      if (id && !existing) return jsonResponse({ message: "No se encontró la actividad de voluntariado." }, 404);
+      if (existing && role !== "admin" && existing.createdByUserId !== userId) return jsonResponse({ message: "No tienes permiso para editar esta actividad de voluntariado." }, 403);
+      const body = parseBody(init);
+      if (existing && !Object.keys(volunteeringSchema.shape).some((key) => Object.prototype.hasOwnProperty.call(body, key))) {
+        return jsonResponse({ message: "Indica al menos un campo de la actividad para editar." }, 400);
+      }
+      const parsed = volunteeringSchema.safeParse({ ...existing, ...body });
+      if (!parsed.success) return jsonResponse({ message: parsed.error.issues[0]?.message }, 400);
+      const recordId = existing?.id ?? crypto.randomUUID();
+      const record: VolunteeringRecord = {
+        ...parsed.data,
+        ...volunteeringTotals(parsed.data),
+        id: recordId,
+        reference: volunteeringReference(recordId),
+        createdByUserId: existing?.createdByUserId ?? userId,
+      };
+      store.volunteering = [{ ...record, companyId: company.id }, ...store.volunteering.filter((item) => item.id !== recordId)];
+      writeStore(store);
+      return jsonResponse(record, existing ? 200 : 201);
+    }
   }
 
   if (path.startsWith("/api/environment/") && store.identity.role === "member" && !store.members.some((member) => member.id === store.identity.id && member.companyId === store.identity.company?.id)) return jsonResponse({ message: "El acceso a esta empresa fue revocado." }, 409);

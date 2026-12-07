@@ -6,7 +6,7 @@ import {
   buildMeasurementCsv,
   createEnvironmentalReport,
 } from "./environment-report";
-import { buildMeasurementWorkbook } from "./measurement-matrix";
+import { buildMeasurementWorkbook, buildVolunteeringWorkbook } from "./measurement-matrix";
 import { emissionsByScope } from "./emissions-by-scope";
 
 vi.mock("write-excel-file/browser", () => ({ default: vi.fn() }));
@@ -268,6 +268,25 @@ function values(row: CellObject[]) {
 }
 
 const workbookSheets = ["Consolidado", "Indicadores y metas", "Serie mensual", "Electricidad", "Combustibles", "Agua", "Residuos", "Materiales", "Empaques", "Refrigerantes", "Emisiones al aire", "Inteligencia artificial", "Internet", "Distancia recorrida", "Guía de uso"];
+
+describe("volunteering workbook", () => {
+  it("exports just the chosen activities with a currency and numeric totals, not environmental indicators", () => {
+    const record = {
+      id: "activity-1", reference: "VOL-ACTIVITY-1", createdByUserId: "member-1",
+      date: "2026-06-14", name: "Jornada de lectura", hoursPerParticipant: 2.5,
+      participants: 5, hourlyRate: 8.25, currency: "VES", peopleReached: 15, totalHours: 12.5, totalValue: 103.13,
+    };
+    buildVolunteeringWorkbook("Empresa de prueba", [record]);
+    const sheets = writtenSheets();
+    expect(sheets.map(({ sheet }) => sheet)).toEqual(["Voluntariado"]);
+    expect(sheets[0].data).toHaveLength(6);
+    expect(values(sheets[0].data[4])).toEqual([
+      "Referencia", "Fecha de la actividad", "Nombre de la actividad", "Horas por participante", "Participantes",
+      "Valor por hora por participante", "Moneda local", "Personas impactadas", "Horas totales aportadas", "Equivalente monetario total",
+    ]);
+    expect(values(sheets[0].data[5])).toEqual(["VOL-ACTIVITY-1", "2026-06-14", "Jornada de lectura", 2.5, 5, 8.25, "VES", 15, 12.5, 103.13]);
+  });
+});
 
 describe("measurement workbook", () => {
   it("embeds the Klimatka wordmark in the top-left corner of every sheet", () => {
