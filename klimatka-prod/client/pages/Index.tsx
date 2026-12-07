@@ -676,6 +676,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
   const [query, setQuery] = useState("");
   const [recordModuleValue, setRecordModuleValue] = useState("");
   const [recordsUsePeriod, setRecordsUsePeriod] = useState(false);
+  const [downloadingModule, setDownloadingModule] = useState(false);
   const [notice, setNotice] = useState("");
   const [successConfirmation, setSuccessConfirmation] = useState<{ title: string; description: string } | null>(null);
   const [error, setError] = useState("");
@@ -960,6 +961,33 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
       setNotice(messages[kind]);
     } catch {
       setNotice("No fue posible preparar la descarga. Inténtalo de nuevo.");
+    }
+  };
+
+  const downloadFilteredModule = async () => {
+    const selectedModule = moduleFilter.options.find(({ value }) => value === moduleFilter.value);
+    if (!selectedModule || !filteredRuns.length || downloadingModule) return;
+
+    const hasPeriod = recordsUsePeriod && view === "Registros";
+    const period = periodMode === "MENSUAL" ? `${selectedYear}-${selectedMonth}` : selectedYear;
+    const slug = selectedModule.label.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 64) || "modulo";
+
+    setDownloadingModule(true);
+    setNotice("");
+    try {
+      const { buildMeasurementWorkbook } = await import("../lib/measurement-matrix");
+      await buildMeasurementWorkbook(activityOptions, {
+        companyName: identity.company.name,
+        moduleLabel: selectedModule.label,
+        periodLabel: hasPeriod ? selectedPeriodLabel : "Todos los períodos",
+        runs: filteredRuns,
+      }).toFile(`registros-${slug}${hasPeriod ? `-${period}` : ""}.xlsx`);
+      setNotice(`Excel de ${selectedModule.label} descargado con los registros filtrados.`);
+    } catch {
+      setNotice("No fue posible descargar el módulo. Inténtalo de nuevo.");
+    } finally {
+      setDownloadingModule(false);
     }
   };
 
@@ -1274,6 +1302,8 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
                   periodFilter={recordsUsePeriod && view === "Registros" ? selectedPeriodLabel : undefined}
                   status={recordsUsePeriod && view === "Registros" ? periodStatus : "ready"}
                   onClearPeriod={() => setRecordsUsePeriod(false)}
+                  downloading={downloadingModule}
+                  onDownload={() => void downloadFilteredModule()}
                   onCreate={() => openCapture()}
                   onEdit={openEdit}
                   onDelete={deleteActivity}
@@ -2551,6 +2581,8 @@ function RecordsView({
   periodFilter,
   status,
   onClearPeriod,
+  downloading,
+  onDownload,
   onCreate,
   onEdit,
   onDelete,
@@ -2567,6 +2599,8 @@ function RecordsView({
   periodFilter?: string;
   status: PeriodStatus;
   onClearPeriod: () => void;
+  downloading: boolean;
+  onDownload: () => void;
   onCreate: () => void;
   onEdit: (run: CalculationResult) => void;
   onDelete: (run: CalculationResult) => void;
@@ -2613,6 +2647,12 @@ function RecordsView({
           {periodFilter && (
             <button type="button" className="button-secondary records-period" aria-label={`Quitar filtro de período: ${periodFilter}`} onClick={onClearPeriod}>
               <CalendarDays size={14} aria-hidden="true" /> {periodFilter} <X size={13} aria-hidden="true" />
+            </button>
+          )}
+          {moduleFilter.value && (
+            <button type="button" className="button-secondary records-export" onClick={onDownload} disabled={downloading || status !== "ready" || !runs.length}>
+              {downloading ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
+              {downloading ? "Preparando Excel…" : "Descargar Excel"}
             </button>
           )}
           <span className="records-count" role="status">

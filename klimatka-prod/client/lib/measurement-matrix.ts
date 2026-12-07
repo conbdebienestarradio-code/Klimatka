@@ -10,9 +10,11 @@ type MeasurementCatalog = {
   materials: CatalogEntry[];
   packaging: CatalogEntry[];
   refrigerants: CatalogEntry[];
-  modules: { id: string; name: string; unit: string }[];
+  modules?: { id: string; name: string; unit: string }[];
 };
-type MatrixData = { companyName: string; periodLabel: string; period: string; runs: CalculationResult[] };
+type MeasurementData = { companyName: string; periodLabel: string; runs: CalculationResult[] };
+type MatrixData = MeasurementData & { period: string };
+type FilteredModuleData = MeasurementData & { moduleLabel: string };
 type Formula = { formula: string };
 type MatrixValue = string | number | Date | Formula | null | undefined;
 type Column = {
@@ -65,6 +67,9 @@ const mainColumns: Column[] = [
 const resultColumns: Column[] = [
   { label: "Emisiones (tCO₂e)", width: 17, ...number }, { label: "Calidad del dato", width: 17 },
   { label: "Estado de las emisiones", width: 29 },
+];
+const traceabilityColumns: Column[] = [
+  { label: "ID del cálculo", width: 27 }, { label: "Alcance", width: 25 }, { label: "Factor aplicado", width: 29 },
 ];
 const baseStyle = { fontFamily: "Calibri", fontSize: 11, alignVertical: "center" } as const;
 const forest = "#183f34";
@@ -138,7 +143,7 @@ function getCatalog(catalog: MeasurementCatalog | null): Partial<Record<Activity
     MATERIAL: catalog?.materials,
     PACKAGING: catalog?.packaging,
     REFRIGERANT: catalog?.refrigerants,
-    CUSTOM: catalog?.modules.map(({ id, name, unit }) => ({ code: id, name, unit })),
+    CUSTOM: catalog?.modules?.map(({ id, name, unit }) => ({ code: id, name, unit })),
   };
 }
 
@@ -381,13 +386,14 @@ function guideSheet(isTemplate: boolean) {
   return { sheet: "Guía de uso", data, columns: Array.from({ length: 4 }, () => ({ width: 27 })), showGridLines: false };
 }
 
-export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exportData?: MatrixData) {
+export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exportData?: MatrixData | FilteredModuleData) {
   const options = getCatalog(catalog);
   const isTemplate = exportData === undefined;
-  const selectedMonth = exportData?.period.length === 7 ? Number(exportData.period.slice(5, 7)) - 1 : undefined;
-  const annualRuns = exportData?.runs.filter((run) => run.reportingPeriod.startsWith(`${exportData.period.slice(0, 4)}-`)) ?? [];
-  const yearMonths = monthlyIndicators(annualRuns);
-  const periodRuns = selectedMonth === undefined ? annualRuns : annualRuns.filter((run) => run.reportingPeriod === exportData?.period);
+  const matrix = exportData && "period" in exportData ? exportData : undefined;
+  const filteredModule = exportData && "moduleLabel" in exportData ? exportData : undefined;
+  const selectedMonth = matrix?.period.length === 7 ? Number(matrix.period.slice(5, 7)) - 1 : undefined;
+  const annualRuns = matrix?.runs.filter((run) => run.reportingPeriod.startsWith(`${matrix.period.slice(0, 4)}-`)) ?? [];
+  const periodRuns = filteredModule?.runs ?? (selectedMonth === undefined ? annualRuns : annualRuns.filter((run) => run.reportingPeriod === matrix?.period));
   const records = periodRuns.map((run) => {
     const activity = run.snapshot.activity as Partial<EnvironmentalInput> | undefined;
     const [year, month] = run.reportingPeriod.split("-").map(Number);
@@ -403,7 +409,7 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
   const standard = activityCategories.filter((category) => category !== "CUSTOM");
   const counts = (count: number) => `${count} ${count === 1 ? "medición" : "mediciones"}`;
   const exportLabel = exportData && `${exportData.companyName}  ·  Período: ${exportData.periodLabel}`;
-  const main = tableSheet("Consolidado", isTemplate ? "Plantilla de mediciones ambientales" : "Matriz de mediciones ambientales",
+  const main = filteredModule ? [] : [tableSheet("Consolidado", isTemplate ? "Plantilla de mediciones ambientales" : "Matriz de mediciones ambientales",
     exportData ? `${exportLabel}  ·  ${counts(records.length)}` : "Completa las celdas amarillas aquí o en la hoja de tu módulo. No registres la misma medición dos veces.",
     isTemplate ? mainColumns : [...mainColumns, ...resultColumns],
     isTemplate ? [...standard, "CUSTOM" as const].flatMap((category) =>
@@ -411,7 +417,7 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
     ) : records.map(({ row }) => row),
     isTemplate ? [{ label: "QUÉ MEDIR", size: 2, color: evergreen }, { label: "CANTIDAD Y RESPALDO DE LA MEDICIÓN", size: 7, color: entry }]
       : [{ label: "INDICADOR Y MEDICIÓN REGISTRADA", size: 9, color: evergreen }, { label: "RESULTADOS DE KLIMATKA", size: 3, color: slate }], isTemplate,
-  );
+  )];
 
   const usedNames = new Set(["consolidado", "guía de uso", "history", goalsSheetName.toLowerCase(), monthlySheetName.toLowerCase(),
     ...(exportData ? [emissionsSheetName.toLowerCase()] : []),
@@ -419,7 +425,8 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
   const configuredModules = options.CUSTOM ?? [];
   const registered = new Map(configuredModules.map((option) => [`id:${option.code}`, option]));
   const customKey = (record: typeof records[number]) => {
-    const code = record.activity?.subcategory ?? configuredModules.find(({ name }) => name === record.detail)?.code;
+    const module = record.run.snapshot.measurementModule as { moduleId?: string } | undefined;
+    const code = module?.moduleId ?? record.activity?.subcategory ?? configuredModules.find(({ name }) => name === record.detail)?.code;
     return code ? `id:${code}` : `name:${record.detail}`;
   };
   records.filter(({ run }) => run.category === "CUSTOM").forEach((record) => {
@@ -433,7 +440,7 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
       title: option.name, options: [option], records: records.filter((record) => record.run.category === "CUSTOM" && customKey(record) === key) })),
   ];
 
-  const sheets = modules.map(({ category, sheet, title, options, records }) => {
+  const sheets = (filteredModule ? modules.filter(({ records }) => records.length > 0) : modules).map(({ category, sheet, title, options, records }) => {
     const fields = moduleFields[category] ?? [];
     const extraRows = records.map(({ activity, run }) => fields.map(({ read }) => read(activity, run.digitalUsage)));
     const displayed = fields.map((_, index) => index).filter((index) => isTemplate || !records.length ||
@@ -446,22 +453,23 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
       { label: "Días cubiertos", width: 16, ...integer, editable: true }, { label: "Promedio diario (unidad/día)", width: 22, ...number },
       { label: "Meta de ahorro (%)", width: 18, ...percent, editable: true }, { label: "Acción de mejora", width: 34, editable: true },
     ] : [];
-    const columns = [...moduleColumns, ...displayed.map((index) => fields[index]), ...evidenceColumns, ...(isTemplate ? [] : resultColumns), ...trackingColumns];
+    const columns = [...moduleColumns, ...displayed.map((index) => fields[index]), ...evidenceColumns, ...(isTemplate ? [] : resultColumns), ...(filteredModule ? traceabilityColumns : []), ...trackingColumns];
     const rows = isTemplate
       ? options.map((option) => [
         ...templateRow(category, option).slice(1), undefined, undefined,
         ...displayed.map((index) => fields[index].subcategory && fields[index].subcategory !== option?.code ? "—" : undefined),
       ])
-      : records.map(({ row, activity }, rowIndex) => [
+      : records.map(({ row, activity, run }, rowIndex) => [
         ...row.slice(1, 6), ...displayed.map((index) => {
           const field = fields[index];
           return field.subcategory && field.subcategory !== activity?.subcategory ? "—" : extraRows[rowIndex][index] ?? "No informado";
-        }), ...row.slice(6),
+        }), ...row.slice(6), ...(filteredModule ? [run.calculationId, run.scope, run.factorUsed] : []),
       ]);
     const groups = [{ label: "MEDICIÓN", size: moduleColumns.length, color: isTemplate ? entry : evergreen }];
     if (displayed.length) groups.push({ label: "CAMPOS DEL MÓDULO", size: displayed.length, color: isTemplate ? entry : evergreen });
     groups.push({ label: "RESPALDO DE LA MEDICIÓN", size: evidenceColumns.length, color: isTemplate ? entry : evergreen });
     if (!isTemplate) groups.push({ label: "RESULTADOS DE KLIMATKA", size: resultColumns.length, color: slate });
+    if (filteredModule) groups.push({ label: "TRAZABILIDAD", size: traceabilityColumns.length, color: slate });
     if (tracking) groups.push({ label: "SEGUIMIENTO OPERATIVO", size: 3, color: entry }, { label: "PROMEDIO DIARIO", size: 1, color: slate }, { label: "MEJORA Y AHORRO", size: 2, color: entry });
     const rowsWithTracking = tracking ? rows.map((row, index) => {
       const excelRow = index + 6;
@@ -470,15 +478,18 @@ export function buildMeasurementWorkbook(catalog: MeasurementCatalog | null, exp
       return [...row, ...Array<undefined>(columns.length - trackingColumns.length - row.length + 3).fill(undefined),
         { formula: `=IF(AND(ISNUMBER(${quantity}),ISNUMBER(${days}),${days}>0),${quantity}/${days},"")` }];
     }) : rows;
-    const subtitle = exportData ? `${exportLabel}  ·  ${counts(records.length)}` : tracking
+    const subtitle = filteredModule ? `${exportLabel}  ·  Filtro: ${filteredModule.moduleLabel}  ·  ${counts(records.length)}`
+      : exportData ? `${exportLabel}  ·  ${counts(records.length)}` : tracking
       ? `Ejemplos de ${tracking.field.toLowerCase()}: ${tracking.examples.join(", ")}. Completa solo los datos que apliquen.`
       : "Completa las celdas amarillas. Usa la unidad indicada en tu respaldo y completa solo los campos que correspondan.";
     return tableSheet(sheet, title, subtitle, columns, rowsWithTracking, groups, isTemplate);
   });
 
   const content = Uint8Array.from(atob(klimaWordmark.slice(klimaWordmark.indexOf(",") + 1)), (character) => character.charCodeAt(0)).buffer;
-  const summary = exportData ? [emissionsSummary(exportData, yearMonths, selectedMonth)] : [];
-  return writeXlsxFile([...summary, main, ...trackingSheets(yearMonths, selectedMonth, exportData), ...sheets, guideSheet(isTemplate)].map((sheet) => ({
+  const yearMonths = monthlyIndicators(annualRuns);
+  const summary = matrix ? [emissionsSummary(matrix, yearMonths, selectedMonth)] : [];
+  const workbook = filteredModule ? sheets : [...summary, ...main, ...trackingSheets(yearMonths, selectedMonth, matrix), ...sheets, guideSheet(isTemplate)];
+  return writeXlsxFile(workbook.map((sheet) => ({
     ...sheet,
     images: [{ content, contentType: "image/png", anchor: { row: 1, column: 1 }, width: 135, height: 26, dpi: 96, offsetX: 10, offsetY: 9, title: "Klimatka", description: "Logo de Klimatka" }],
   })));

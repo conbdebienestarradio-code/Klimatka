@@ -424,6 +424,31 @@ describe("measurement workbook", () => {
     expect(monthly.data.slice(5).map((row) => row[0].value)).toEqual(["Enero"]);
   });
 
+  it("exports only the filtered module sheets and preserves their exact rows across years", () => {
+    const runs = [
+      makeRun({ calculationId: "AGUA-2024", category: "WATER", scope: "Huella hídrica operacional", reportingPeriod: "2024-12", activityValue: 17, snapshot: { activity: { subcategory: "MUNICIPAL_SUPPLY", reusedM3: 3 } } }),
+      makeRun({ calculationId: "AGUA-2025", category: "WATER", scope: "Huella hídrica operacional", reportingPeriod: "2025-01", activityValue: 23, snapshot: { activity: { subcategory: "MUNICIPAL_SUPPLY", reusedM3: 6 } } }),
+    ];
+    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "Todos los períodos", moduleLabel: "Agua", runs });
+
+    expect(writtenSheets().map(({ sheet }) => sheet)).toEqual(["Agua"]);
+    const [water] = writtenSheets();
+    expect(water.data[2][0].value).toContain("Filtro: Agua");
+    const columns = values(water.data[4]);
+    expect(columns).toContain("Agua reutilizada (m³)");
+    expect(columns).toContain("Factor aplicado");
+    expect(water.data.slice(5).map((row) => row[columns.indexOf("ID del cálculo")].value)).toEqual(["AGUA-2024", "AGUA-2025"]);
+    expect(water.data[5][columns.indexOf("Agua reutilizada (m³)")].value).toBe(3);
+    expect(water.data[5][columns.indexOf("Promedio diario (unidad/día)")]).toMatchObject({ type: "Formula", value: '=IF(AND(ISNUMBER(B6),ISNUMBER(R6),R6>0),B6/R6,"")' });
+  });
+
+  it("leaves unrelated custom modules out of a filtered download", () => {
+    const runs = [makeRun({ category: "CUSTOM", scope: "Indicador ambiental · Proyectos históricos", snapshot: { measurementModule: { moduleId: "ARCHIVED" } } })];
+    buildMeasurementWorkbook(workbookCatalog, { companyName: "Mi empresa", periodLabel: "2025", moduleLabel: "Proyectos históricos", runs });
+    expect(writtenSheets().map(({ sheet }) => sheet)).toEqual(["Proyectos históricos"]);
+    expect(writtenSheets()[0].data.slice(5)).toHaveLength(1);
+  });
+
   it("includes individual custom modules and keeps Excel sheet names valid and unique", () => {
     const custom = makeRun({ category: "CUSTOM", activityUnit: "km", scope: "Indicador ambiental · Distancia 2025", snapshot: { activity: { subcategory: "DISTANCE" } } });
     const historical = makeRun({ category: "CUSTOM", scope: "Indicador ambiental · Proyectos históricos", snapshot: { activity: { subcategory: "ARCHIVED" } } });
