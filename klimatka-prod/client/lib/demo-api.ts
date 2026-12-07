@@ -521,12 +521,14 @@ export async function demoApiFetch(input: RequestInfo | URL, init?: RequestInit)
     const activity = run.snapshot.activity as EnvironmentalInput | undefined;
     return !isCompanyModuleInput(activity) || activity?.tenantId === companyId;
   });
-  if (path === "/api/environment/company-modules") {
+  const companyModuleRoute = path.match(/^\/api\/environment\/company-modules(?:\/([^/]+))?$/);
+  if (companyModuleRoute) {
     if (!store.authenticated) return jsonResponse({ message: "Inicia sesión para continuar." }, 401);
     if (!companyId) return jsonResponse({ message: "Selecciona una empresa para continuar." }, 409);
-    if (method === "GET") return jsonResponse(companyModules);
-    if (method === "POST") {
-      if (store.identity.role !== "admin") return jsonResponse({ message: "Esta acción requiere permisos de administrador de la empresa." }, 403);
+    const moduleId = companyModuleRoute[1];
+    if (!moduleId && method === "GET") return jsonResponse(companyModules);
+    if (store.identity.role !== "admin") return jsonResponse({ message: "Esta acción requiere permisos de administrador de la empresa." }, 403);
+    if (!moduleId && method === "POST") {
       const parsed = companyModuleSchema.safeParse(parseBody(init));
       if (!parsed.success) return jsonResponse({ message: "Revisa los datos del módulo de medición." }, 400);
       if (companyModules.some(({ name }) => name.toLowerCase() === parsed.data.name.toLowerCase())) return jsonResponse({ message: "Ya existe un módulo con ese nombre." }, 409);
@@ -534,6 +536,24 @@ export async function demoApiFetch(input: RequestInfo | URL, init?: RequestInit)
       store.companyModules[companyId] = [...companyModules, module];
       writeStore(store);
       return jsonResponse(module, 201);
+    }
+    if (moduleId && (method === "PATCH" || method === "DELETE")) {
+      const module = companyModules.find(({ id }) => id === moduleId);
+      if (!module) return jsonResponse({ message: "No se encontró el módulo en esta empresa." }, 404);
+      if (method === "PATCH") {
+        const { active } = parseBody(init);
+        if (typeof active !== "boolean") return jsonResponse({ message: "Indica si el módulo debe estar activo o inactivo." }, 400);
+        const updated = { ...module, active };
+        store.companyModules[companyId] = companyModules.map((item) => item.id === moduleId ? updated : item);
+        writeStore(store);
+        return jsonResponse(updated);
+      }
+      if (visibleRuns().some((run) => run.category === "CUSTOM" && (run.snapshot.activity as EnvironmentalInput | undefined)?.subcategory === moduleId)) {
+        return jsonResponse({ message: "Este módulo tiene mediciones registradas y no se puede eliminar. Puedes desactivarlo para dejar de usarlo sin perder sus registros." }, 409);
+      }
+      store.companyModules[companyId] = companyModules.filter(({ id }) => id !== moduleId);
+      writeStore(store);
+      return new Response(null, { status: 204 });
     }
   }
   if (path === "/api/environment/overview" && method === "GET") return jsonResponse(getOverview(visibleRuns()));
@@ -561,6 +581,7 @@ export async function demoApiFetch(input: RequestInfo | URL, init?: RequestInit)
     const module = isCompanyModuleInput(input) ? companyModules.find(({ id }) => id === input.subcategory) : undefined;
     if (isCompanyModuleInput(input)) {
       if (!store.authenticated || !companyId) return jsonResponse({ message: "Inicia sesión y selecciona una empresa." }, 401);
+      if (module?.active === false) return jsonResponse({ message: "Este módulo está desactivado y no admite nuevas mediciones." }, 409);
       const error = companyModuleActivityError(input, module);
       if (error) return jsonResponse({ message: error }, 400);
       input.tenantId = companyId;
@@ -595,6 +616,8 @@ export async function demoApiFetch(input: RequestInfo | URL, init?: RequestInit)
       const module = isCompanyModuleInput(input) ? companyModules.find(({ id }) => id === input.subcategory) : undefined;
       if (isCompanyModuleInput(input)) {
         if (!store.authenticated || !companyId) return jsonResponse({ message: "Inicia sesión y selecciona una empresa." }, 401);
+        const previousActivity = previous.snapshot.activity as EnvironmentalInput | undefined;
+        if (module?.active === false && previousActivity?.subcategory !== module.id) return jsonResponse({ message: "Este módulo está desactivado y no admite nuevas mediciones." }, 409);
         const error = companyModuleActivityError(input, module);
         if (error) return jsonResponse({ message: error }, 400);
         input.tenantId = companyId;

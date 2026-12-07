@@ -1,4 +1,5 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, Plus, X } from "lucide-react";
 import type { MeasurementModule } from "@shared/auth";
@@ -12,7 +13,8 @@ import { appFetch } from "../lib/demo-api";
 type Props = {
   modules: MeasurementModule[];
   isAdmin: boolean;
-  onCreated: (module: MeasurementModule) => void;
+  demoMode: boolean;
+  onModuleChange: (id: string, module: MeasurementModule | null) => void;
   onCapture: (module: MeasurementModule) => void;
   onBrowse: (module: MeasurementModule) => void;
 };
@@ -39,11 +41,12 @@ const validationMessages: Record<string, string> = {
   "emission.validFrom": "Selecciona un mes de inicio válido.",
 };
 
-function ActiveModule({
+function ModuleCard({
   module,
   onCapture,
   onBrowse,
-}: { module: MeasurementModule } & Pick<Props, "onCapture" | "onBrowse">) {
+  management,
+}: { module: MeasurementModule; management?: ReactNode } & Pick<Props, "onCapture" | "onBrowse">) {
   const version = module.currentVersion;
   const hasFactor = version?.factorValue != null;
   const validFrom = hasFactor ? new Date(version.validFrom) : null;
@@ -90,14 +93,16 @@ function ActiveModule({
         </div>
       )}
       <div className="company-modules-actions">
-        <button
-          type="button"
-          className="button-primary"
-          onClick={() => onCapture(module)}
-          aria-label={`Registrar medición: ${module.name}`}
-        >
-          Registrar medición
-        </button>
+        {module.active && (
+          <button
+            type="button"
+            className="button-primary"
+            onClick={() => onCapture(module)}
+            aria-label={`Registrar medición: ${module.name}`}
+          >
+            Registrar medición
+          </button>
+        )}
         <button
           type="button"
           className="button-secondary"
@@ -106,6 +111,7 @@ function ActiveModule({
         >
           Ver registros
         </button>
+        {management}
       </div>
     </li>
   );
@@ -114,7 +120,8 @@ function ActiveModule({
 export default function CompanyModulesView({
   modules,
   isAdmin,
-  onCreated,
+  demoMode,
+  onModuleChange,
   onCapture,
   onBrowse,
 }: Props) {
@@ -124,14 +131,27 @@ export default function CompanyModulesView({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pendingModuleId, setPendingModuleId] = useState<string | null>(null);
+  const [moduleToDelete, setModuleToDelete] = useState<MeasurementModule | null>(null);
+  const [manageError, setManageError] = useState("");
   const trigger = useRef<HTMLButtonElement>(null);
+  const activeHeading = useRef<HTMLHeadingElement>(null);
+  const inactiveHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterToggle = useRef<boolean | null>(null);
   const template = selection === "custom" ? null : selection;
-  const companyModules = modules.filter(
-    (module) => module.active && module.companyTemplateId !== undefined,
-  );
+  const canManage = demoMode && isAdmin;
+  const companyModules = modules.filter((module) => module.companyTemplateId !== undefined);
+  const activeModules = companyModules.filter((module) => module.active);
+  const inactiveModules = companyModules.filter((module) => !module.active);
   const globalModules = modules.filter(
     (module) => module.active && module.companyTemplateId === undefined,
   );
+
+  useLayoutEffect(() => {
+    if (focusAfterToggle.current === null) return;
+    (focusAfterToggle.current ? activeHeading : inactiveHeading).current?.focus();
+    focusAfterToggle.current = null;
+  }, [modules]);
 
   function openForm(choice: Template | "custom", button: HTMLButtonElement) {
     trigger.current = button;
@@ -204,7 +224,78 @@ export default function CompanyModulesView({
     }
     setSelection(null);
     setNotice(`Se activó «${created.name}».`);
-    onCreated(created);
+    onModuleChange(created.id, created);
+  }
+
+  async function manageModule(module: MeasurementModule, action: "toggle" | "delete") {
+    if (!canManage || pendingModuleId) return;
+    const deleting = action === "delete";
+    setPendingModuleId(module.id);
+    setManageError("");
+    setNotice("");
+    try {
+      const response = await appFetch(`/api/environment/company-modules/${encodeURIComponent(module.id)}`, deleting ? {
+        method: "DELETE",
+      } : {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: !module.active }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.message || "No se pudo actualizar el módulo. Intenta de nuevo.");
+      }
+      const updated: MeasurementModule | null = deleting ? null : await response.json();
+      if (updated) focusAfterToggle.current = updated.active;
+      onModuleChange(module.id, updated);
+      if (deleting) {
+        setModuleToDelete(null);
+        setNotice(`Se eliminó «${module.name}».`);
+      } else {
+        setNotice(`Se ${updated?.active ? "reactivó" : "desactivó"} «${module.name}».`);
+      }
+    } catch (error) {
+      setManageError(error instanceof Error ? error.message : "No se pudo actualizar el módulo.");
+    } finally {
+      setPendingModuleId(null);
+    }
+  }
+
+  function renderCompanyModule(module: MeasurementModule) {
+    return (
+      <ModuleCard
+        key={module.id}
+        module={module}
+        onCapture={onCapture}
+        onBrowse={onBrowse}
+        management={canManage && (
+          <>
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={pendingModuleId !== null}
+              onClick={() => void manageModule(module, "toggle")}
+              aria-label={`${module.active ? "Desactivar" : "Reactivar"}: ${module.name}`}
+            >
+              {module.active ? "Desactivar" : "Reactivar"}
+            </button>
+            <button
+              type="button"
+              className="button-secondary company-modules-delete"
+              disabled={pendingModuleId !== null}
+              onClick={(event) => {
+                trigger.current = event.currentTarget;
+                setManageError("");
+                setModuleToDelete(module);
+              }}
+              aria-label={`Eliminar: ${module.name}`}
+            >
+              Eliminar
+            </button>
+          </>
+        )}
+      />
+    );
   }
 
   return (
@@ -225,17 +316,29 @@ export default function CompanyModulesView({
       <section className="panel company-modules-panel" aria-labelledby="company-modules-active">
         <div className="company-modules-section-heading">
           <div>
-            <h2 id="company-modules-active">Módulos activos de tu empresa</h2>
+            <h2 id="company-modules-active" ref={activeHeading} tabIndex={-1}>Módulos activos de tu empresa</h2>
             <p>Estos módulos son exclusivos de tu empresa.</p>
+            {canManage && <p>En la demo puedes desactivar o reactivar módulos. Solo puedes eliminar los que no tienen registros. Los cambios se guardan en este navegador.</p>}
           </div>
         </div>
         <p className={notice ? "auth-success" : "sr-only"} role="status">{notice}</p>
-        {companyModules.length ? (
-          <ul className="company-modules-grid">
-            {companyModules.map((module) => <ActiveModule key={module.id} module={module} onCapture={onCapture} onBrowse={onBrowse} />)}
-          </ul>
+        {manageError && !moduleToDelete && <p className="form-error" role="alert">{manageError}</p>}
+        {activeModules.length ? (
+          <ul className="company-modules-grid">{activeModules.map(renderCompanyModule)}</ul>
         ) : <p className="company-modules-empty">Aún no hay módulos adicionales activos para tu empresa.</p>}
       </section>
+
+      {canManage && (
+        <section className="panel company-modules-panel" aria-labelledby="company-modules-inactive" hidden={!inactiveModules.length}>
+          <div className="company-modules-section-heading">
+            <div>
+              <h2 id="company-modules-inactive" ref={inactiveHeading} tabIndex={-1}>Módulos inactivos</h2>
+              <p>No admiten nuevas mediciones. Los registros existentes se conservan.</p>
+            </div>
+          </div>
+          <ul className="company-modules-grid">{inactiveModules.map(renderCompanyModule)}</ul>
+        </section>
+      )}
 
       {isAdmin && (
         <section
@@ -309,7 +412,7 @@ export default function CompanyModulesView({
           </div>
           <ul className="company-modules-grid">
             {globalModules.map((module) => (
-              <ActiveModule
+              <ModuleCard
                 key={module.id}
                 module={module}
                 onCapture={onCapture}
@@ -522,6 +625,46 @@ export default function CompanyModulesView({
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
+      )}
+
+      {canManage && (
+        <AlertDialog.Root open={moduleToDelete !== null} onOpenChange={(open) => {
+          if (!open && !pendingModuleId) {
+            setModuleToDelete(null);
+            setManageError("");
+          }
+        }}>
+          <AlertDialog.Portal>
+            <AlertDialog.Overlay className="modal-backdrop" />
+            <AlertDialog.Content className="company-modules-dialog company-modules-delete-dialog" onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              (trigger.current?.isConnected ? trigger.current : activeHeading.current)?.focus();
+            }}>
+              <div className="modal-header">
+                <div>
+                  <AlertDialog.Title>Eliminar módulo</AlertDialog.Title>
+                  <AlertDialog.Description>
+                    Se eliminará «{moduleToDelete?.name}» de la demo en este navegador. Solo puedes eliminar módulos sin registros. Esta acción no se puede deshacer.
+                  </AlertDialog.Description>
+                </div>
+              </div>
+              {manageError && <p className="form-error" role="alert">{manageError}</p>}
+              <div className="form-submit-row">
+                <AlertDialog.Cancel asChild>
+                  <button type="button" className="button-secondary" disabled={pendingModuleId !== null}>Cancelar</button>
+                </AlertDialog.Cancel>
+                <button
+                  type="button"
+                  className="button-secondary company-modules-delete"
+                  disabled={pendingModuleId !== null}
+                  onClick={() => { if (moduleToDelete) void manageModule(moduleToDelete, "delete"); }}
+                >
+                  {pendingModuleId ? "Eliminando…" : "Eliminar módulo"}
+                </button>
+              </div>
+            </AlertDialog.Content>
+          </AlertDialog.Portal>
+        </AlertDialog.Root>
       )}
     </div>
   );

@@ -30,6 +30,7 @@ import {
   UserPlus,
   UserRound,
   Menu,
+  PieChart,
   Plus,
   Pencil,
   PackageOpen,
@@ -42,7 +43,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { emissionsByScope } from "../lib/emissions-by-scope";
 import {
   DropdownMenu,
@@ -274,6 +275,10 @@ function recordModule(run: CalculationResult): RecordModuleOption {
     }
   }
   return { value: run.category, label: categoryLabels[run.category] };
+}
+
+function matchesRecordModule(run: CalculationResult, value: string) {
+  return !value || run.category === value || recordModule(run).value === value;
 }
 
 const categoryIcons: Record<ActivityCategory, typeof Zap> = {
@@ -723,15 +728,14 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
     onChange: setRecordModuleValue,
   };
   const recordRuns = recordsUsePeriod && view === "Registros" ? periodRuns : runs;
-  const filteredRuns = useMemo(() => {
+  const searchedRuns = useMemo(() => {
     const search = query.trim().toLowerCase();
     return recordRuns.filter((run) => {
       if (view === "Mi actividad" && run.createdByUserId !== identity.id) return false;
-      const module = recordModule(run);
-      return (!moduleFilter.value || run.category === moduleFilter.value || module.value === moduleFilter.value)
-        && `${run.calculationId} ${run.scope} ${run.factorUsed} ${run.reportingPeriod} ${categoryLabels[run.category]} ${module.label}`.toLowerCase().includes(search);
+      return !search || `${run.calculationId} ${run.scope} ${run.factorUsed} ${run.reportingPeriod} ${categoryLabels[run.category]} ${recordModule(run).label}`.toLowerCase().includes(search);
     });
-  }, [recordRuns, moduleFilter.value, query, view, identity.id]);
+  }, [recordRuns, query, view, identity.id]);
+  const filteredRuns = useMemo(() => searchedRuns.filter((run) => matchesRecordModule(run, moduleFilter.value)), [searchedRuns, moduleFilter.value]);
   const currentYear = new Date().getFullYear();
   const yearOptions = Array.from({ length: currentYear - 1899 }, (_, index) =>
     String(currentYear - index),
@@ -1313,6 +1317,7 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
                 <RecordsView
                   title={view === "Mi actividad" ? "Mis registros" : "Registros de cálculo"}
                   runs={filteredRuns}
+                  distributionRuns={view === "Registros" ? searchedRuns : undefined}
                   query={query}
                   setQuery={setQuery}
                   moduleFilter={view === "Registros" ? {
@@ -1343,8 +1348,13 @@ function EnvironmentalWorkspace({ identity, onManageCompanies, onIdentityChange,
                 <CompanyModulesView
                   modules={activityOptions?.modules ?? []}
                   isAdmin={identity.role === "admin"}
-                  onCreated={(module) => {
-                    setActivityOptions((current) => current ? { ...current, modules: [...(current.modules ?? []), module] } : current);
+                  demoMode={demoMode}
+                  onModuleChange={(id, module) => {
+                    setActivityOptions((current) => {
+                      if (!current) return current;
+                      const modules = (current.modules ?? []).filter((item) => item.id !== id);
+                      return { ...current, modules: module ? [...modules, module] : modules };
+                    });
                     if (!activityOptions) void refresh().catch(() => undefined);
                   }}
                   onCapture={(module) => openCapture("CUSTOM", module)}
@@ -1898,7 +1908,7 @@ function Dashboard({
           {periodLabel}
         </span>
         <div className="period-records">
-          <span>Registros de {periodLabel}</span>
+          <span>Filtra la gráfica y los registros</span>
           <RecordModuleSelect {...moduleFilter} />
           <button type="button" className="button-secondary" onClick={onBrowsePeriod}>
             Consultar registros <ArrowRight size={14} aria-hidden="true" />
@@ -1910,6 +1920,8 @@ function Dashboard({
         comparison={{ label: comparisonPeriodLabel, runs: comparisonRuns, status: comparisonStatus }}
         showComparison={showScopeComparison}
         onComparisonChange={onScopeComparisonChange}
+        moduleLabel={moduleFilter.options.find(({ value }) => value === moduleFilter.value)?.label ?? "Todos los módulos"}
+        moduleValue={moduleFilter.value}
       />
       <section
         className="panel comparison-panel"
@@ -2452,67 +2464,280 @@ function MetricCard({
 }
 
 const scopeRows = [
-  { key: "direct", label: "Alcance 1", description: "Emisiones directas" },
-  { key: "grid", label: "Alcance 2", description: "Electricidad · factor de red" },
-  { key: "indirect", label: "Alcance 3", description: "Otras emisiones indirectas" },
-  { key: "contractual", label: "Alcance 2 · alternativa", description: "Electricidad · factor contractual" },
+  { key: "direct", label: "Alcance 1", description: "Emisiones directas", color: "#2d7459" },
+  { key: "grid", label: "Alcance 2", description: "Electricidad · factor de red", color: "#397690" },
+  { key: "indirect", label: "Alcance 3", description: "Otras emisiones indirectas", color: "#b07835" },
 ] as const;
-
+const recordSliceColors = ["#2d7459", "#397690", "#b07835", "#79639c", "#a25862", "#63746c"];
 const scopeTonnesFormat = new Intl.NumberFormat("es-VE", { maximumFractionDigits: 6 });
+const chartShareFormat = new Intl.NumberFormat("es-VE", { style: "percent", maximumFractionDigits: 1 });
 
 type ScopePeriod = { label: string; runs: CalculationResult[]; status: PeriodStatus };
 
-function ScopeEmissionsChart({ current, comparison, showComparison, onComparisonChange }: {
+function ScopeEmissionsChart({ current, comparison, showComparison, onComparisonChange, moduleValue, moduleLabel }: {
   current: ScopePeriod;
   comparison: ScopePeriod;
   showComparison: boolean;
   onComparisonChange: (showComparison: boolean) => void;
+  moduleValue: string;
+  moduleLabel: string;
 }) {
+  const [metric, setMetric] = useState<"emissions" | "records">("emissions");
   const period = showComparison ? comparison : current;
-  const currentTotals = useMemo(() => emissionsByScope(current.runs), [current.runs]);
-  const comparisonTotals = useMemo(() => emissionsByScope(comparison.runs), [comparison.runs]);
-  const totals = showComparison ? comparisonTotals : currentTotals;
-  const maximum = Math.max(0, ...Object.values(currentTotals).map((value) => value ?? 0), ...Object.values(comparisonTotals).map((value) => value ?? 0));
+  const isEmissions = metric === "emissions";
+  const ready = period.status === "ready";
+  const runs = useMemo(() => period.runs.filter((run) => matchesRecordModule(run, moduleValue)), [period.runs, moduleValue]);
+  const totals = useMemo(() => emissionsByScope(runs), [runs]);
+  const recordGroups = useMemo(() => {
+    if (isEmissions) return [];
+    const counts = new Map<string, { key: string; label: string; value: number }>();
+    for (const run of runs) {
+      const activity = run.snapshot.activity as EnvironmentalInput | undefined;
+      const facilityName = activity?.facilityName?.trim() || "Sede no indicada";
+      const { value: key, label } = moduleValue ? { value: facilityName, label: facilityName } : recordModule(run);
+      const group = counts.get(key);
+      if (group) group.value += 1;
+      else counts.set(key, { key, label, value: 1 });
+    }
+    const groups = [...counts.values()].sort((a, b) => b.value - a.value || a.label.localeCompare(b.label, "es"));
+    const visible = groups.length <= recordSliceColors.length ? groups : [
+      ...groups.slice(0, recordSliceColors.length - 1),
+      { key: "", label: moduleValue ? "Otras sedes" : "Otros módulos", value: groups.slice(recordSliceColors.length - 1).reduce((sum, group) => sum + group.value, 0) },
+    ];
+    return visible.map((group, index) => ({ ...group, key: `records:${group.key}`, color: recordSliceColors[index], description: null }));
+  }, [isEmissions, moduleValue, runs]);
+
+  const rows = isEmissions ? scopeRows.map((row) => ({ ...row, value: totals[row.key] })) : recordGroups;
+  const hasValue = ready && rows.some(({ value }) => value !== null);
+  const total = hasValue ? rows.reduce((sum, { value }) => sum + (value ?? 0), 0) : null;
+  const hasNegative = rows.some(({ value }) => value !== null && value < 0);
+  const title = isEmissions ? "Emisiones GEI por alcance" : moduleValue ? "Registros por sede" : "Registros por módulo";
+  const unit = isEmissions ? "tCO₂e" : "registros";
+  const formatAmount = (value: number) => isEmissions
+    ? value > 0 && value < 0.000001 ? "<0,000001" : scopeTonnesFormat.format(value)
+    : formatNumber(value);
+  const emptyMessage = period.status === "loading" ? "Cargando datos del período…"
+    : period.status === "error" ? "No se pudieron cargar los datos del período."
+    : !runs.length ? "No hay registros para el módulo y período seleccionados."
+    : !hasValue ? "No hay emisiones GEI computables para esta selección."
+    : hasNegative ? "Hay alcances con saldo negativo. Se muestran sus valores, sin calcular porcentajes."
+    : total === 0 ? "No hay emisiones positivas que distribuir."
+    : null;
 
   return (
     <section className="panel scope-chart" aria-labelledby="scope-chart-title">
       <div className="panel-heading scope-chart-heading">
         <div>
-          <span className="panel-kicker">INVENTARIO GEI · {period.label}</span>
-          <h2 id="scope-chart-title">Emisiones GEI por alcance</h2>
+          <span className="panel-kicker scope-chart-kicker"><PieChart size={14} aria-hidden="true" /> EXPLORADOR AMBIENTAL <span>· {period.label}</span></span>
+          <h2 id="scope-chart-title">{title}</h2>
+          <p className="scope-chart-module">{moduleLabel}</p>
         </div>
-        <div className="scope-chart-switch" role="group" aria-label="Período de la gráfica">
-          <button type="button" aria-pressed={!showComparison} onClick={() => onComparisonChange(false)}>Consultado</button>
-          <button type="button" aria-pressed={showComparison} onClick={() => onComparisonChange(true)}>Comparación</button>
+        <div className="scope-chart-controls">
+          <div className="scope-chart-switch" role="group" aria-label="Indicador de la gráfica">
+            <button type="button" aria-pressed={isEmissions} onClick={() => setMetric("emissions")}>Emisiones GEI</button>
+            <button type="button" aria-pressed={!isEmissions} onClick={() => setMetric("records")}>Registros</button>
+          </div>
+          <div className="scope-chart-switch" role="group" aria-label="Período de la gráfica">
+            <button type="button" aria-pressed={!showComparison} onClick={() => onComparisonChange(false)}>Consultado</button>
+            <button type="button" aria-pressed={showComparison} onClick={() => onComparisonChange(true)}>Comparación</button>
+          </div>
         </div>
       </div>
-      <div aria-live="polite" aria-busy={period.status === "loading"}>
-        {period.status !== "ready" ? (
-          <p className="scope-chart-note">
-            {period.status === "loading" ? "Cargando emisiones del período…" : "No se pudieron cargar las emisiones del período."}
+      <DistributionDonut
+        key={metric}
+        rows={rows}
+        total={total}
+        title={title}
+        detailLabel={isEmissions ? "Distribución por alcance" : moduleValue ? "Distribución por sede" : "Distribución por módulo"}
+        unit={unit}
+        formatAmount={formatAmount}
+        status={period.status}
+        emptyMessage={emptyMessage}
+        summary={`${moduleLabel} · ${period.label}: ${formatAmount(total ?? 0)} ${!isEmissions && total === 1 ? "registro" : unit}.`}
+        showLegend={ready && (hasValue || isEmissions && runs.length > 0)}
+      >
+        {ready && isEmissions && totals.contractual !== null && (
+          <p className="scope-chart-alternative">
+            <span>Alcance 2 · factor contractual <small>No incluido en el total</small></span>
+            <strong>{formatAmount(totals.contractual)} tCO₂e</strong>
           </p>
-        ) : (
-          <ul className="scope-chart-bars" aria-label={`Emisiones del período: ${period.label}`}>
-            {scopeRows.filter(({ key }) => key !== "contractual" || totals.contractual !== null).map(({ key, label, description }) => {
-              const tonnes = totals[key];
-              return (
-                <li className={`scope-row scope-row-${key}`} key={key}>
-                  <div className="scope-row-label"><b>{label}</b><span>{description}</span></div>
-                  <div className="scope-row-track" aria-hidden="true" data-missing={tonnes === null}>
-                    <span style={{ width: `${tonnes !== null && maximum > 0 ? (tonnes / maximum) * 100 : 0}%` }} />
-                  </div>
-                  <strong className="scope-row-value" data-missing={tonnes === null}>
-                    {tonnes === null ? "Sin datos" : `${tonnes > 0 && tonnes < 0.000001 ? "<0,000001" : scopeTonnesFormat.format(tonnes)} tCO₂e`}
-                  </strong>
-                </li>
-              );
-            })}
+        )}
+        {ready && isEmissions && runs.length > 0 && !hasValue && (
+          <button type="button" className="button-secondary scope-chart-explore" onClick={() => setMetric("records")}>Ver distribución de registros <ArrowRight size={14} aria-hidden="true" /></button>
+        )}
+      </DistributionDonut>
+      <p className="scope-chart-note">
+        {isEmissions
+          ? "Solo incluye emisiones asignadas a un alcance y excluye registros de calidad insuficiente. El factor contractual del alcance 2 se muestra aparte y no se suma al factor de red."
+          : "Cada registro cuenta una vez. Esta vista no suma emisiones, consumos ni unidades diferentes."}
+      </p>
+    </section>
+  );
+}
+
+type DistributionRow = { key: string; label: string; value: number | null; color: string; description?: string | null };
+
+function DistributionDonut({ rows, total, title, detailLabel, unit, formatAmount, status, emptyMessage, summary, showLegend, highlight, children }: {
+  rows: DistributionRow[];
+  total: number | null;
+  title: string;
+  detailLabel: string;
+  unit: "registros" | "tCO₂e";
+  formatAmount: (value: number) => string;
+  status: PeriodStatus;
+  emptyMessage: string | null;
+  summary: string;
+  showLegend: boolean;
+  highlight?: string;
+  children?: ReactNode;
+}) {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const selectedKey = selected ?? highlight;
+  const showShares = total !== null && total > 0 && rows.every(({ value }) => value === null || value >= 0);
+  let offset = 0;
+  const slices = rows.map((row) => {
+    const share = showShares ? (row.value ?? 0) / total : 0;
+    const start = offset;
+    offset += share * 100;
+    return { ...row, share, start };
+  });
+  const featured = slices.find((slice) => slice.key === (hovered ?? selectedKey) && (slice.share > 0 || slice.key === highlight && showShares));
+  const displayValue = featured?.value ?? total;
+  const formatShare = (share: number) => share > 0 && share < 0.001 ? "<0,1 %" : chartShareFormat.format(share);
+  const unitLabel = unit === "registros" && displayValue === 1 ? "registro" : unit;
+  const toggle = (key: string) => setSelected((previous) => (previous ?? highlight) === key ? null : key);
+
+  return (
+    <div className="scope-chart-body" aria-busy={status === "loading"}>
+      <div className="scope-donut-stage">
+        <div className="scope-donut">
+          <svg viewBox="0 0 240 240" aria-hidden="true" focusable="false" onPointerLeave={() => setHovered(null)}>
+            <circle className="scope-donut-orbit" cx="120" cy="120" r="108" />
+            <circle className="scope-donut-track" cx="120" cy="120" r="86" />
+            <g transform="rotate(-90 120 120)">
+              {slices.map(({ key, color, share, start }) => (
+                <circle
+                  key={key}
+                  className="scope-donut-slice"
+                  cx="120" cy="120" r="86" pathLength="100"
+                  stroke={color}
+                  style={{ "--scope-dash": `${share * 100 - (share < 1 ? Math.min(1.15, share * 17) : 0)} 100`, "--scope-offset": -start } as CSSProperties}
+                  data-interactive={share > 0}
+                  data-active={featured?.key === key}
+                  data-muted={Boolean(featured && featured.share > 0 && featured.key !== key)}
+                  onPointerEnter={(event) => { if (event.pointerType === "mouse") setHovered(key); }}
+                  onPointerLeave={() => setHovered(null)}
+                  onClick={() => { if (share > 0) toggle(key); }}
+                />
+              ))}
+            </g>
+          </svg>
+          <div className="scope-donut-center" aria-hidden="true">
+            <span>{featured?.label ?? (unit === "registros" ? "Total de registros" : "Total del período")}</span>
+            <strong>{highlight && featured ? formatShare(featured.share) : displayValue === null ? "—" : formatAmount(displayValue)}</strong>
+            <small>{highlight && featured ? `${formatAmount(displayValue ?? 0)} ${unitLabel}` : `${unitLabel}${featured ? ` · ${formatShare(featured.share)}` : ""}`}</small>
+          </div>
+        </div>
+      </div>
+      <div className="scope-chart-detail">
+        <p className="scope-chart-detail-label">{detailLabel}</p>
+        <p className={emptyMessage ? "scope-chart-empty" : "sr-only"} role="status">{emptyMessage ?? summary}</p>
+        {showLegend && (
+          <ul className="scope-chart-legend" aria-label={title}>
+            {slices.map(({ key, color, label, description, value, share }) => (
+              <li key={key}>
+                <button
+                  type="button"
+                  disabled={!share}
+                  aria-pressed={share > 0 && selectedKey === key}
+                  data-highlighted={featured?.key === key}
+                  onPointerEnter={(event) => { if (event.pointerType === "mouse") setHovered(key); }}
+                  onPointerLeave={() => setHovered(null)}
+                  onClick={() => toggle(key)}
+                >
+                  <span className="scope-chart-swatch" style={{ background: color }} aria-hidden="true" />
+                  <span className="scope-chart-label"><b>{label}</b>{description && <small>{description}</small>}</span>
+                  <strong>{value === null ? "Sin datos" : `${formatAmount(value)}${unit === "tCO₂e" ? ` ${unit}` : ""}`}</strong>
+                  {(share > 0 || highlight && showShares) && <span className="scope-chart-share">{formatShare(share)}</span>}
+                </button>
+              </li>
+            ))}
           </ul>
         )}
+        {children}
       </div>
-      <p className="scope-chart-note">
-        Solo incluye emisiones asignadas a un alcance y excluye registros de calidad insuficiente. El factor contractual del alcance 2 se muestra aparte y no se suma al factor de red.
-      </p>
+    </div>
+  );
+}
+
+function RecordDistributionChart({ runs, filteredCount, moduleFilter, period, status }: {
+  runs: CalculationResult[];
+  filteredCount: number;
+  moduleFilter: RecordModuleFilter;
+  period?: string;
+  status: PeriodStatus;
+}) {
+  const groups = useMemo(() => {
+    const counts = new Map<string, DistributionRow>();
+    for (const run of runs) {
+      const { value: key, label } = recordModule(run);
+      const group = counts.get(key);
+      if (group) group.value = (group.value ?? 0) + 1;
+      else counts.set(key, { key, label, value: 1, color: "" });
+    }
+    const moduleLabels = new Map(moduleFilter.options.map(({ value, label }) => [value, label]));
+    return [...counts.values()]
+      .sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || a.label.localeCompare(b.label, "es"))
+      .map((group, index) => ({
+        ...group,
+        label: moduleLabels.get(group.key) ?? group.label,
+        color: recordSliceColors[index] ?? `hsl(${(index * 137.5) % 360} 42% 46%)`,
+      }));
+  }, [runs, moduleFilter.options]);
+  const selected = moduleFilter.value;
+  const total = runs.length;
+  const selectedGroup = groups.find(({ key }) => key === selected);
+  const label = selectedGroup?.label ?? moduleFilter.options.find(({ value }) => value === selected)?.label ?? "Módulo seleccionado";
+  const rows = selected ? [
+    { key: selected, label, value: filteredCount, color: selectedGroup?.color ?? recordSliceColors[0] },
+    { key: ":rest", label: "Resto de módulos", value: total - filteredCount, color: "#839a8b" },
+  ] : groups;
+  const title = "Porcentaje de registros por módulo";
+  const emptyMessage = status === "loading" ? "Cargando datos del período…"
+    : status === "error" ? "No se pudieron cargar los datos del período."
+    : !total ? "No hay registros en el período o la búsqueda actual."
+    : selected && !filteredCount ? `${label}: 0 de ${total} registros (0 %).`
+    : null;
+  const summary = selected
+    ? `${label}: ${filteredCount} de ${total} registros (${chartShareFormat.format(total ? filteredCount / total : 0)}).`
+    : `${total} ${total === 1 ? "registro" : "registros"} en la consulta.`;
+
+  return (
+    <section className="scope-chart records-distribution" aria-labelledby="records-distribution-title">
+      <div className="panel-heading">
+        <div>
+          <span className="panel-kicker scope-chart-kicker"><PieChart size={14} aria-hidden="true" /> DISTRIBUCIÓN DE MEDICIONES <span>· {period ?? "Todos los períodos"}</span></span>
+          <h2 id="records-distribution-title">{title}</h2>
+        </div>
+      </div>
+      <DistributionDonut
+        key={selected || "all-modules"}
+        rows={rows}
+        total={status === "ready" && total > 0 ? total : null}
+        title={title}
+        detailLabel={selected ? "Módulo seleccionado frente al resto" : "Participación en el total"}
+        unit="registros"
+        formatAmount={formatNumber}
+        status={status}
+        emptyMessage={emptyMessage}
+        summary={summary}
+        showLegend={status === "ready" && total > 0}
+        highlight={selected || undefined}
+      />
+      <p className="scope-chart-note">{selected
+        ? "El porcentaje compara el módulo seleccionado con todos los registros de la búsqueda y el período actuales."
+        : "Cada porcentaje se calcula sobre el número de registros de la búsqueda y el período actuales, no sobre emisiones ni consumos."}</p>
     </section>
   );
 }
@@ -2630,6 +2855,7 @@ function RecordModuleSelect({ value, options, onChange }: RecordModuleFilter) {
 function RecordsView({
   title,
   runs,
+  distributionRuns,
   query,
   setQuery,
   moduleFilter,
@@ -2648,6 +2874,7 @@ function RecordsView({
 }: {
   title: string;
   runs: CalculationResult[];
+  distributionRuns?: CalculationResult[];
   query: string;
   setQuery: (value: string) => void;
   moduleFilter: RecordModuleFilter;
@@ -2714,6 +2941,15 @@ function RecordsView({
             {status === "ready" ? `${runs.length} ${runs.length === 1 ? "registro" : "registros"}` : status === "loading" ? "Cargando registros…" : "No se pudieron cargar los registros del período."}
           </span>
         </div>
+        {distributionRuns && (
+          <RecordDistributionChart
+            runs={distributionRuns}
+            filteredCount={runs.length}
+            moduleFilter={moduleFilter}
+            period={periodFilter}
+            status={status}
+          />
+        )}
         {status !== "ready" ? null : runs.length ? (
           <div className="records-list">
             {runs.map((run) => (
@@ -3497,6 +3733,9 @@ function CaptureModal({
     return () => { active = false; };
   }, [reportingPeriod]);
 
+  const captureModules = periodModules.filter((module) =>
+    module.active || (initialRun?.category === "CUSTOM" && module.id === initialActivity?.subcategory),
+  );
   const categoryOptions: Record<
     ActivityCategory,
     { code: string; name: string }[]
@@ -3534,7 +3773,7 @@ function CaptureModal({
       { code: "SATELLITE", name: "Conexión satelital" },
       { code: "OTHER", name: "Otro tipo de conexión" },
     ],
-    CUSTOM: periodModules.map((module) => ({ code: module.id, name: module.name })),
+    CUSTOM: captureModules.map((module) => ({ code: module.id, name: module.name })),
   };
   const options = categoryOptions[category];
   const activeSubcategory = options.some(
@@ -3545,7 +3784,7 @@ function CaptureModal({
   const selectedFuel = library?.fuels.find(
     (fuel) => fuel.code === activeSubcategory,
   );
-  const selectedModule = category === "CUSTOM" ? periodModules.find((module) => module.id === activeSubcategory) : undefined;
+  const selectedModule = category === "CUSTOM" ? captureModules.find((module) => module.id === activeSubcategory) : undefined;
   const companyTemplate = companyModuleTemplates.find(({ id }) => id === selectedModule?.companyTemplateId);
   const companyFactor = applicableCompanyFactor(selectedModule, reportingPeriod);
   const unitsByCategory: Record<ActivityCategory, string[]> = {
@@ -3778,7 +4017,7 @@ function CaptureModal({
                 }}
                 className="form-control"
               >
-                {Object.entries(categoryLabels).filter(([key]) => key !== "CUSTOM" || (library?.modules?.length ?? 0) > 0).map(([key, label]) => (
+                {Object.entries(categoryLabels).filter(([key]) => key !== "CUSTOM" || captureModules.length > 0).map(([key, label]) => (
                   <option value={key} key={key}>
                     {label}
                   </option>
